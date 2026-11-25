@@ -1,5 +1,13 @@
 # Submission pack
 
+## Live demo
+
+- Driver chat and coordinator screen: https://setuhaul-logistics.vercel.app/
+- Health check: https://setuhaul-logistics.vercel.app/v1/health/deep (shows Postgres and Redis status)
+- Hosted on Vercel (Mumbai) with Neon Postgres and Upstash Redis; see [deploy guide](docs/deploy_vercel.md).
+- Sign in with a demo access token for a driver (one per seeded driver) or a facility coordinator (Jaipur, Gurugram). Tokens are shared privately with reviewers, not stored in this repository.
+- The clock is fixed at 4 August 2026 16:30 India time to match the supplied snapshot. Try driver DRV006: "Tyre burst near Neemrana, I will reach Jaipur by 18:30. Any slot after that?"
+
 ## Index
 
 1. [Problem definition and data audit](deliverables/01_problem_definition_and_data_audit.md), with [query results](audit/results.md).
@@ -24,7 +32,7 @@ SETUHAUL_API_TOKENS='{"demo-driver-token":{"kind":"DRIVER","id":"DRV006"},"demo-
 
 The scenario run leaves its final database state for the page. For a fresh page demonstration, stop the server and repeat the first command before the fifth. The default clock is fixed at 4 August 2026 16:30 India time. The optional hosted model is off; no key is needed for these commands. Tests use mocks, not the hosted service.
 
-Direct library pins: FastAPI 0.115.12, uvicorn 0.34.2, pydantic 2.11.5, httpx 0.28.1, pytest 8.3.5 and pytest-cov 6.1.1. Indirect dependencies are not pinned; see [security review](docs/security_review.md).
+Direct library pins are listed in the [README](README.md); runtime in `requirements.txt`, development in `requirements-dev.txt`. Indirect dependencies are not pinned; see [security review](docs/security_review.md).
 
 ## Ten-minute walkthrough
 

@@ -148,3 +148,12 @@ def test_regression_scratch_test_folders_were_committed_to_git():
     files = subprocess.run(['git', 'ls-files'], cwd=ROOT, capture_output=True, text=True).stdout.split()
     assert [f for f in files if f.startswith('.pytest-') and (ROOT / f).exists()] == []
     assert '.pytest-*' in (ROOT / '.gitignore').read_text() or '.pytest-u09/' in (ROOT / '.gitignore').read_text()
+
+
+def test_arrival_time_after_a_place_name_is_understood():
+    # Regression: "reach Jaipur by 18:30" asked for AM/PM because a place name sat between verb and time.
+    from setuhaul.conversation.understanding import understand
+    firm = understand('Tyre burst near Neemrana, I will reach Jaipur by 18:30. Any slot after that?')
+    assert firm.eta.value == '2026-08-04T18:30:00+05:30' and firm.eta.confidence == 'HIGH'
+    rough = understand('I will reach Jaipur around 18:30')
+    assert rough.eta.value == '2026-08-04T18:30:00+05:30' and rough.eta.confidence == 'LOW'

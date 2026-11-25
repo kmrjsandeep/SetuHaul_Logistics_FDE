@@ -105,7 +105,7 @@ def understand(text: str, clock=None) -> Understanding:
                 out.delay_kind = _fact('ambiguous', 'LOW')
                 out.questions.append('Is that repair time or your total time until arrival?')
     # Arrival range: retain its late end, never silently imply precision.
-    range_match = re.search(r'\b(?:reach(?:ing)?|arriv\w*|eta)\s*(?:by|around|between|at)?\s*' + TIME + r'\s*(?:to|[-–])\s*' + TIME, t)
+    range_match = re.search(r'\b(?:reach(?:ing)?|arriv\w*|eta)(?:\s+(?!by\b|around\b|between\b|at\b|is\b|in\b)[a-z][\w-]*){0,3}?\s*(?:by|around|between|at)?\s*' + TIME + r'\s*(?:to|[-–])\s*' + TIME, t)
     if range_match:
         a = re.match(TIME, range_match.group(0)[re.search(r'\d', range_match.group(0)).start():])
         b = re.search(TIME + r'$', range_match.group(0))
@@ -117,7 +117,7 @@ def understand(text: str, clock=None) -> Understanding:
         elif start and end:
             out.questions.append('What are the start and end of the arrival range?')
     else:
-        arrival = re.search(r'\b(?:reach(?:ing)?|arriv\w*|eta)\s*(?:by|around|at|is)?\s*' + TIME, t)
+        arrival = re.search(r'\b(?:reach(?:ing)?|arriv\w*|eta)(?:\s+(?!by\b|around\b|between\b|at\b|is\b|in\b)[a-z][\w-]*){0,3}?\s*(?:by|around|at|is)?\s*' + TIME, t)
         if arrival:
             tm = re.search(TIME + r'$', arrival.group(0))
             value = _resolve(tm, now, t, out.questions, 'arrival')
