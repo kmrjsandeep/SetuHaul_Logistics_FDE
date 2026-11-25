@@ -1,0 +1,1 @@
+SELECT sl.slot_id,sl.slot_start_ts,sl.slot_status,r.rule_id,r.rule_value,v.availability_status FROM appointment_slots sl JOIN facility_rules r ON r.facility_id=sl.facility_id AND r.rule_type='LAST_NEW_START_TIME' AND r.active_flag=1 JOIN v_slot_availability v USING(slot_id) WHERE substr(sl.slot_start_ts,12,5)>r.rule_value AND sl.slot_status='OPEN' ORDER BY sl.slot_id;

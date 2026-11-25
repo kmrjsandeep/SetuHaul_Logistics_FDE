@@ -1,0 +1,17 @@
+.venv/
+data/runtime/
+__pycache__/
+*.pyc
+.pytest_cache/
+.coverage
+htmlcov/
+.env
+.tmp/
+.pytest-u09/
+.pytest-u09-all/
+.pytest-u09-full/
+.pytest-u17-check/
+.pytest-u17-full/
+.pytest-u17-small/
+.pytest-*/
+.coverage.*

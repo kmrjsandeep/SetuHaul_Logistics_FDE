@@ -1,0 +1,1 @@
+SELECT s.shipment_id,s.current_status,s.driver_id,s.vehicle_id FROM shipments s LEFT JOIN appointments a ON a.shipment_id=s.shipment_id AND a.is_current=1 AND a.appointment_status IN ('CONFIRMED','PENDING_CONFIRMATION','IN_PROGRESS') WHERE s.current_status IN ('ASSIGNED','IN_TRANSIT','WAITING','AT_GATE','IN_DOCK') AND a.appointment_id IS NULL ORDER BY s.shipment_id;

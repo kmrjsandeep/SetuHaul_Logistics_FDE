@@ -1,0 +1,1 @@
+SELECT s.shipment_id,s.vehicle_id,s.load_weight_kg,v.capacity_kg,s.carrier_id shipment_carrier,v.carrier_id vehicle_carrier FROM shipments s JOIN vehicles v USING(vehicle_id) WHERE s.load_weight_kg>v.capacity_kg OR s.carrier_id<>v.carrier_id ORDER BY s.shipment_id;

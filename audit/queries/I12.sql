@@ -1,0 +1,1 @@
+SELECT a.appointment_id,a.shipment_id,a.appointment_status,a.booked_at,a.updated_at,a.confirmed_at,sl.slot_start_ts FROM appointments a JOIN appointment_slots sl USING(slot_id) WHERE a.appointment_status='PENDING_CONFIRMATION' ORDER BY a.appointment_id;

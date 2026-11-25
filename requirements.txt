@@ -1,0 +1,7 @@
+# Runtime (installed by Vercel and locally). Pinned.
+fastapi==0.115.12
+pydantic==2.11.5
+httpx==0.28.1
+psycopg[binary]==3.3.9
+redis==8.2.0
+tzdata==2025.2

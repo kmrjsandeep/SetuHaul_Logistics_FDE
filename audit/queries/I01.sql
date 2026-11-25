@@ -1,0 +1,1 @@
+SELECT s.shipment_id,s.latest_eta_ts,v.effective_eta_ts,v.eta_updated_at FROM shipments s JOIN v_latest_eta v USING(shipment_id) WHERE s.latest_eta_ts IS NOT NULL AND julianday(s.latest_eta_ts)<>julianday(v.effective_eta_ts) ORDER BY s.shipment_id;

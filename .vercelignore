@@ -1,0 +1,10 @@
+tests/
+audit/
+deliverables/
+docs/
+reviews/
+.tmp/
+.venv/
+data/runtime/
+**/__pycache__/
+*.pyc

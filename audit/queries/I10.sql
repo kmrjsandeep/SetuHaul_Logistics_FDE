@@ -1,0 +1,1 @@
+SELECT t.thread_id,t.driver_id,t.shipment_id,t.thread_status,m.chat_message_id,m.message_text FROM chat_threads t JOIN chat_messages m USING(thread_id) WHERE t.shipment_id IS NULL ORDER BY t.thread_id,m.message_ts;

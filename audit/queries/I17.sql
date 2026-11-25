@@ -1,0 +1,1 @@
+SELECT a.appointment_id,a.shipment_id,a.appointment_status,sl.slot_start_ts,v.effective_eta_ts FROM appointments a JOIN appointment_slots sl USING(slot_id) JOIN v_latest_eta v USING(shipment_id) WHERE a.appointment_status IN ('PENDING_CONFIRMATION','CONFIRMED') AND julianday(v.effective_eta_ts)>julianday(sl.slot_end_ts) ORDER BY a.appointment_id;

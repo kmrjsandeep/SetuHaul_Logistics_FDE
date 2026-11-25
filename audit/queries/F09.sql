@@ -1,0 +1,1 @@
+SELECT sl.slot_id,sl.slot_start_ts,sl.slot_end_ts,sl.slot_status,v.availability_status FROM appointment_slots sl JOIN docks d USING(dock_id) JOIN v_slot_availability v USING(slot_id) WHERE d.dock_id='DOCK-JAI-D5' AND julianday(sl.slot_end_ts)>julianday('2026-08-04T18:30:00+05:30') ORDER BY sl.slot_start_ts;

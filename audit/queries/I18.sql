@@ -1,0 +1,1 @@
+SELECT a.appointment_id,a.shipment_id,a.appointment_status,sl.slot_id,sl.slot_status,sl.block_reason FROM appointments a JOIN appointment_slots sl USING(slot_id) WHERE a.appointment_status IN ('PENDING_CONFIRMATION','CONFIRMED','IN_PROGRESS') AND sl.slot_status<>'OPEN' ORDER BY a.appointment_id;

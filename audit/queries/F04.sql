@@ -1,0 +1,1 @@
+SELECT t.thread_id,t.shipment_id,t.driver_id,t.thread_intent,m.chat_message_id,m.message_text FROM chat_threads t JOIN chat_messages m USING(thread_id) WHERE t.thread_id IN ('THR001','THR003','THR005','THR007','THR008','THR009','THR010','THR011','THR012') ORDER BY t.thread_id,m.message_ts;

@@ -1,0 +1,1 @@
+SELECT a.slot_id,a.dock_id,a.slot_start_ts,a.slot_end_ts,b.slot_id,b.slot_start_ts,b.slot_end_ts FROM appointment_slots a JOIN appointment_slots b ON a.dock_id=b.dock_id AND a.slot_id<b.slot_id AND julianday(a.slot_start_ts)<julianday(b.slot_end_ts) AND julianday(b.slot_start_ts)<julianday(a.slot_end_ts) ORDER BY a.slot_id,b.slot_id;

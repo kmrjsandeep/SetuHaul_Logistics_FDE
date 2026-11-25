@@ -1,0 +1,1 @@
+SELECT s.shipment_id,s.current_status,a.appointment_id,a.appointment_status FROM shipments s JOIN appointments a USING(shipment_id) WHERE s.current_status='CANCELLED' AND a.appointment_status IN ('PENDING_CONFIRMATION','CONFIRMED','IN_PROGRESS');

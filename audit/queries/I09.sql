@@ -1,0 +1,1 @@
+SELECT chat_message_id,thread_id,external_message_id,is_duplicate,message_ts,message_text FROM chat_messages WHERE is_duplicate=1 OR external_message_id IN (SELECT external_message_id FROM chat_messages WHERE external_message_id IS NOT NULL GROUP BY external_message_id HAVING count(*)>1) ORDER BY external_message_id,message_ts;

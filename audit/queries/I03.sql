@@ -1,0 +1,1 @@
+SELECT s.shipment_id,s.current_status,a.appointment_id,a.appointment_status FROM shipments s LEFT JOIN facility_checkins c USING(shipment_id) LEFT JOIN appointments a USING(shipment_id) WHERE (s.current_status='COMPLETED' OR a.appointment_status='COMPLETED') AND c.checkin_id IS NULL;

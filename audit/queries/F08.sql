@@ -1,0 +1,1 @@
+SELECT a.appointment_id,a.shipment_id,a.appointment_status,a.is_current,a.replaced_appointment_id,sl.slot_id,v.availability_status FROM appointments a JOIN appointment_slots sl USING(slot_id) JOIN v_slot_availability v USING(slot_id) WHERE a.appointment_id IN ('APT1008','APT1012A','APT1016A','APT1018','APT1019') ORDER BY a.appointment_id;
