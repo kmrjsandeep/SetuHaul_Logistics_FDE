@@ -278,11 +278,12 @@ def test_no_secrets_in_tracked_files():
 
 
 def test_api_key_is_read_only_from_the_environment():
-    uses = [f'{f.relative_to(ROOT)}' for f in PKG.rglob('*.py') if 'ANTHROPIC_API_KEY' in f.read_text()]
-    assert uses == ['setuhaul/llm/__init__.py']
     src = (PKG / 'llm/__init__.py').read_text()
-    assert "os.environ.get('ANTHROPIC_API_KEY')" in src
-    assert not re.search(r'ANTHROPIC_API_KEY.*(write|open\(|log\.|print)', src)
+    for key in ('ANTHROPIC_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY'):
+        uses = [f'{f.relative_to(ROOT)}' for f in PKG.rglob('*.py') if key in f.read_text()]
+        assert uses == ['setuhaul/llm/__init__.py']
+        assert f'os.environ.get("{key}")' in src
+        assert not re.search(key + r'.*(write|open\(|log\.|print)', src)
 
 
 def test_actual_body_limit_with_missing_or_misleading_length():

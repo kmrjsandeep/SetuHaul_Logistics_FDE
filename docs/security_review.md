@@ -38,7 +38,7 @@ Plain summary: the checks exercised SQL injection and cross-driver access, and i
 
 ## 5. Secrets
 - A limited pattern scan: `test_no_secrets_in_tracked_files` scans eligible tracked files for key patterns (`sk-ant-...`, AWS keys, private-key blocks, an `ANTHROPIC_API_KEY=` assignment) and for `.env` or `.db` files. The scan excludes some file types and large files, so it cannot prove that no secrets exist. `.env` is in `.gitignore`.
-- `ANTHROPIC_API_KEY` appears only in `setuhaul/llm/__init__.py`, read from the environment at call time, never written, logged or stored (test: `test_api_key_is_read_only_from_the_environment`). The hosted backend runs only when `SETUHAUL_LLM=anthropic`, a key and `SETUHAUL_LLM_MODEL` are all set.
+- `GEMINI_API_KEY`, `GOOGLE_API_KEY` and `ANTHROPIC_API_KEY` appear only in `setuhaul/llm/__init__.py`, read from the environment at call time, never written, logged or stored (test: `test_api_key_is_read_only_from_the_environment`). A hosted backend runs only when `SETUHAUL_LLM` names it and a key and `SETUHAUL_LLM_MODEL` are set. Its output only fills fields the rules left empty, after range checks, at no more than MEDIUM confidence.
 - API tokens come from `SETUHAUL_API_TOKENS` at start-up; none are enabled by default.
 - **Defect found and fixed:** 414 scratch files from test runs (`.pytest-u09*`, `.pytest-u17*`, including SQLite files built from the synthetic snapshot) were committed. They hold no secrets, but do not belong in the repository. They are removed and `.pytest-*/` is ignored; regression test `test_regression_scratch_test_folders_were_committed_to_git`.
 

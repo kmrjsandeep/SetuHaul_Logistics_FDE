@@ -12,7 +12,7 @@ The service runs as one Python function (FastAPI) on Vercel in the Mumbai region
 | `CRON_SECRET` | you | Vercel Cron sends it as `Authorization: Bearer …` to `/v1/internal/sweep` |
 | `BOOTSTRAP_TOKEN` | you | Protects the one-time `/v1/internal/bootstrap` call |
 | `SETUHAUL_DRIVER_MESSAGES_PER_MINUTE` | optional | Rate limit (default 20) |
-| `SETUHAUL_LLM`, `SETUHAUL_LLM_MODEL`, `ANTHROPIC_API_KEY` | optional | Hosted language model; off unless set |
+| `SETUHAUL_LLM` (`gemini` or `anthropic`), `SETUHAUL_LLM_MODEL`, `GEMINI_API_KEY` or `ANTHROPIC_API_KEY` | optional | Hosted language model for reading messages; off unless all three are set. Sends masked text only |
 
 Secrets live only in Vercel's environment settings, never in the repository.
 

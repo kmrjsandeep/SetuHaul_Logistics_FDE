@@ -471,3 +471,12 @@ def test_turn_lock_two_connections_racing_lose_nothing(path):
         assert q(conn, "SELECT count(*) FROM chat_messages WHERE thread_id='THR001' AND sender_type='AGENT'")[0][0] == seeded + 2
     finally:
         conn.close()
+
+
+@pytest.mark.parametrize('reply', ['PM', 'pm', 'p.m.', "it's pm", 'afternoon'])
+def test_bare_meridian_reply_answers_the_pending_question(db, reply):
+    c = Chat(db, 'DRV001', 'THR011', '10:02')
+    first = c.say('What slots are possible after 1 PM if I reach around 12:45?', 'wa-9011')
+    assert first.kind == 'ASK' and '12:45 AM or PM' in first.text
+    shown = c.say(reply)
+    assert shown.kind == 'OPTIONS', shown.text

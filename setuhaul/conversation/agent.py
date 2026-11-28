@@ -165,6 +165,21 @@ def _time_answer(text: str, now: datetime, label: str) -> tuple[datetime | None,
     return _resolve(m, now, t, questions, label), (questions[0] if questions else None)
 
 
+# A reply that only says which half of the day ("pm", "evening"), given to "Is the ... time 11 AM or PM?".
+_MERIDIAN_ONLY = re.compile(r"^\s*(?:it'?s\s+|in the\s+)?(a\.?m\.?|p\.?m\.?|morning|afternoon|evening|night|tonight)\s*[.!]?\s*$", re.I)
+_PENDING_TIME = re.compile(r"time (\d{1,2}(?::\d{2})?) AM or PM\?")
+
+
+def _meridian_answer(text: str, pending_question: str, now: datetime, label: str) -> tuple[datetime | None, str | None]:
+    """Combine "pm" with the time quoted in our own pending AM/PM question."""
+    reply, asked = _MERIDIAN_ONLY.match(text), _PENDING_TIME.search(pending_question or "")
+    if not reply or not asked:
+        return None, None
+    word = reply.group(1).lower().replace(".", "")
+    half = "am" if word in ("am", "morning") else "pm"
+    return _time_answer(f"{asked.group(1)} {half}", now, label)
+
+
 _QUESTION = re.compile(r"\?|^\s*(is|are|does|do|can|could|which|what|how|why|compare|difference)\b|\b(better|faster|vs\.?|versus|or)\b")
 
 
@@ -564,6 +579,8 @@ class DriverAgent:
             return True
         label = {"arrival": "arrival", "latest_finish": "latest finish", "earliest_start": "earliest start"}[key]
         value, question = _time_answer(text, now, label)
+        if value is None:
+            value, question = _meridian_answer(text, s.open_asks.get(key, ""), now, label)
         if value is None:
             if question:
                 s.open_asks[key] = question
