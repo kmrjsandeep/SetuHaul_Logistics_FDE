@@ -1,5 +1,13 @@
 # SetuHaul Driver Exception Service
 
+## Live demo and library versions
+
+- Live: https://setuhaul-logistics.vercel.app (Vercel, Mumbai region; Postgres on Neon, Redis on Upstash, Google Gemini for message reading).
+- Python 3.12 (Vercel) / 3.11+ locally.
+- Runtime: fastapi 0.115.12, pydantic 2.11.5, httpx 0.28.1, psycopg[binary] 3.3.9, redis 8.2.0, tzdata 2025.2.
+- Development and tests: uvicorn 0.34.2, pytest 8.3.5, pytest-cov 6.1.1, fakeredis 2.41.0.
+- One command to test everything: `scripts/test.sh` (after `pip install -r requirements-dev.txt`).
+
 The service handles driver delay conversations, checks dock capacity, holds a selected time and confirms or sends special cases to a coordinator. It includes a local web page, JSON API, booking event history, scenario replay and an advisory scheduling tool. It runs on the supplied synthetic snapshot, not live operations. Production storage is Postgres with Redis for shared rate limits and job locks, hosted on Vercel; SQLite remains available for quick local runs, and the same booking code and tests run on both. Start with the [submission pack](SUBMISSION.md), [client readout](deliverables/06_client_readout.md) and [architecture](ARCHITECTURE.md).
 
 ## Setup and run
