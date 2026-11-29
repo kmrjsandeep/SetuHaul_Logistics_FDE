@@ -1,5 +1,10 @@
 # SetuHaul Driver Exception Service
 
+## Team
+
+- Sandeep Kamarajugadda
+- Shiva Krishna Shrigiri
+
 ## Live demo and library versions
 
 - Live: https://setuhaul-logistics.vercel.app (Vercel, Mumbai region; Postgres on Neon, Redis on Upstash, Google Gemini for message reading).
