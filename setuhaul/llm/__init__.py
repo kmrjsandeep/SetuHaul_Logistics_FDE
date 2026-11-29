@@ -28,6 +28,10 @@ from setuhaul.clock import FixedClock
 from setuhaul.conversation.understanding import Fact, Understanding, looks_like_injection, understand
 
 log = logging.getLogger("setuhaul.llm")
+if not log.handlers:
+    log.addHandler(logging.StreamHandler())
+log.setLevel(logging.INFO)
+log.propagate = False
 
 FIELDS = ("delay_minutes", "delay_kind", "eta", "eta_range_end", "earliest_start", "latest_finish",
           "cause", "option_reference", "intent")
@@ -98,14 +102,20 @@ def _valid(name: str, fact: Fact, now: datetime) -> bool:
 def merge(local: Understanding, remote: Understanding, now: datetime) -> Understanding:
     """Rules first; the model only fills gaps, with checked values and capped confidence."""
     out = local.model_copy(deep=True)
+    used, rejected = [], []
     for name in FIELDS:
         theirs = getattr(remote, name)
+        if theirs is not None and getattr(out, name) is None and not _valid(name, theirs, now):
+            rejected.append(name)
         if getattr(out, name) is None and theirs is not None and _valid(name, theirs, now):
+            used.append(name)
             setattr(out, name, _cap(theirs))
             out.notes.append(f"{name} read by the language model")
             label = _QUESTION_LABEL.get(name)
             if label:  # the model resolved what the rules were about to ask
                 out.questions = [q for q in out.questions if label not in q.lower()]
+    returned = [n for n in FIELDS if getattr(remote, n) is not None]
+    log.info(json.dumps({"event": "llm_merge", "returned": returned, "used": used, "rejected": rejected}))
     return out
 
 
