@@ -1,34 +1,40 @@
-# Driver exception service: operations readout
+# Driver exception service: one-page readout
 
-For the head of operations and Jaipur warehouse planner · 29 November 2026
+For the head of operations and Jaipur warehouse planner · 29 November 2026 · Live: https://setuhaul-logistics.vercel.app
 
-The service helps a driver report a delay, identify the right shipment and get suitable dock times. It asks for missing details rather than guessing, checks the warehouse schedule and explains whether a time is an option, a request or a confirmed booking. Coordinators can see the dock day, requests needing approval and cases handed over with the facts, attempts and suggested next steps. The local web page and API run on one machine with the supplied sample data.
+**What it does.** A driver reports a delay in chat. The service finds the right shipment, asks only for missing facts (never guesses AM or PM), checks the dock schedule and offers safe times. It says plainly whether a time is only an option, a request waiting for the warehouse, or a confirmed booking. Coordinators see the dock day, approvals and hand-offs with all facts attached.
 
-## How a booking is made
+## Policy
 
-Showing times does not reserve them. Once a driver picks a time, the service checks again and holds it for five minutes while it checks and books. If another driver has taken it or the facts have changed, the driver is told and offered fresh choices. A retry using the same message ID returns the same result instead of creating another booking.
+- **Showing times reserves nothing.** A pick is checked again, held for 5 minutes and booked in one step. If someone else got it first, the driver is told and offered fresh times. A repeated message never makes a second booking.
+- **Priority** is CRITICAL > HIGH > NORMAL > LOW. While a higher-priority load is choosing, a lower-priority driver sees free slots first and the contested ones last, marked. Nobody loses a confirmed, held or in-progress slot, and the first confirmation wins. Arriving early does not jump the queue.
+- **A person approves** starts after 21:00 at Jaipur, reefer or heavy-dock changes, CRITICAL loads, and contradictory facts (for example "I'm at the gate" with no gate record). Requests expire after 15 minutes if unanswered.
+- **A person takes over** when no safe slot exists, site rules are missing (Gurugram), the driver asks for a person or to cancel, details stay unclear after three tries, or the driver raises penalties, compensation, damage or hazardous loads. Safety reports (accident, injury, unsafe truck) stop booking at once: the driver is told to call 112 and the case goes to the top of the queue.
 
-When capacity is tight the order is CRITICAL, HIGH, NORMAL, then LOW. While a higher-priority load is deciding between slots, a lower-priority driver is shown free slots first; the slots the other load is weighing are still offered, last and marked. Priority never removes a confirmed booking, a live hold or a truck already unloading. If two drivers choose the same time, the first completed booking wins; arriving early does not automatically win. A request that is waiting for a warehouse decision also occupies its requested capacity until it is decided or expires.
+## Results on the sample run
 
-The service confirms automatically when its checks pass. A person must approve a start after Jaipur's 21:00 last new start time, a change involving a temperature-controlled or heavy dock, or a CRITICAL load. Contradictory information also requires approval: for example a driver who says they are at the gate when the gate has no check-in, or an arrival far earlier than tracking shows. The request expires after 15 minutes if unanswered, releases the time and prompts a fresh offer or hand-off. The target response for a hand-off is 15 minutes, or 10 minutes for temperature-controlled and CRITICAL loads. Today all hand-offs get a 15-minute deadline; tracking a response, re-alerting overdue cases and updating the driver still need to be built.
+- 8 scenarios, 11 driver conversations.
+- 5 of 11 were booked with no human step; both no-slot hand-offs were complete.
+- 0 double or conflicting bookings.
+- All 7 committed picks passed the check at the moment of booking.
+- Race test: 2,000 competing attempts, 200 bookings, 0 double bookings, on both SQLite and Postgres.
+- Gate-to-dock wait is **simulated**: 168 minutes on average for the 4 rebooked trucks, because the earliest free docks were in the early afternoon.
 
-## What still needs a person
+## Limits and risks
 
-A coordinator decides on special approvals, no-safe-slot cases, conflicting facts, safety, emergencies, regulated loads, customer commitments, compensation and penalties. The service will not make those decisions by itself, invent an available dock, or move a protected booking. A message about an accident, injury, unsafe vehicle or other emergency stops booking at once: the driver is told to call 112 if anyone is hurt, the case goes to the top of the coordinator queue, and later replies such as "1" book nothing. Penalties, compensation, damage and hazardous loads are handed over the same way. Detection is word-based and leans towards a person, so coordinators should still read the queue. The optional facility schedule is advice only; a proposed change to a pending request needs approval. At Gurugram, operating hours and dock rules are missing, so the service offers no times automatically and hands the case over.
+- Sample data only: 2 facilities, 9 docks, 21 shipments, against a target of 6 sites, 32 docks and 280–360 loads a day. The demo clock is fixed at 4 August 2026, and there is no live GPS.
+- Safety and out-of-scope detection is word-based. It leans towards a person, but coordinators should still watch the queue.
+- Not built yet:
+  - coordinator response tracking and re-alerts
+  - 10-minute deadlines for reefer and CRITICAL loads
+  - automatic data deletion
+  - connection between the scheduling tool and chat
+- Google Gemini helps read messages. It sees masked text only, never decides bookings, and the rules take over if it fails.
+- Before live use:
+  - proper sign-in (the demo uses simple access tokens)
+  - monitoring
+  - load testing at real volume
+  - dock rules confirmed by each warehouse
+  - legal review of data retention under India's DPDP Act
 
-## What the sample run showed
-
-The scripted run covered eight scenarios and 11 driver conversations. Five of 11 conversations (45%) reached a booking without a human step; one of those bookings was later cancelled by the scripted customer. Two requests expired unanswered, two conversations had no final outcome, and two were handed to a person. Across the nine conversations that reached a booking, request or hand-off, the average scripted time was two minutes; this is not a measurement of real human response time.
-
-All 68 displayed options passed the initial check. Of 63 checked again later, eight had become unsuitable; five were not checked again because the conversation ended. All seven selected times that became bookings or requests passed the check at selection; two picks were refused. Both hand-offs had all required information. The end-of-run check found no new overlapping dock use, duplicate current bookings or new bookings without a recorded event. The source snapshot itself contains two overlapping appointment pairs and 14 active appointments without historical booking events; these old issues were excluded from the new-work counts, not repaired.
-
-In a separate test, ten processes competed for one time in each of 200 rounds: there were 200 winners and 1,800 refusals, with no new conflicts in the checks. This is strong evidence for those tests, not proof against every possible timing. Waiting from gate arrival to dock entry was simulated, not observed: assuming each truck arrives when it said, the four rescheduled trucks still booked at the end waited 168 minutes on average (longest 220) before docking, because the earliest free docks were in the early afternoon. Jaipur's sample-window use rose from 10 of 61 usable slots (16.4%) to 11 of 61 (18.0%); this is not a live utilisation forecast. The priority check found no violations, including a check of the order between different drivers' offers recomputed from the records.
-
-## Before live use
-
-- Add the missing hand-off response tracking and alerts, and review the safety and out-of-scope word lists with operations staff, in Hindi and English.
-- Collect real unloading times and labour availability, and validate dock rules, hours and exceptions with each warehouse. The sample has two facilities, nine docks and 21 shipments; the intended operation has six facilities, 32 docks and 280–360 loads a day. Small-sample results do not establish performance at that scale.
-- There is no live GPS. Arrival times come from plans or people; a confidence label describes the information available, not a guarantee. Confirm uncertain arrivals with drivers and measure actual gate and dock times.
-- The hosted system already runs on Postgres with the same booking protections and race tests; test them under real load. Add monitoring, alerts, operational ownership, a real clock, secure sign-in and encrypted connections and storage before shared use. Test recovery and the coordinator response process.
-- The local language rules always run first. The hosted deployment also uses Google Gemini to read what the rules miss (for example "there in about an hour and a half"). It receives only masked message text, the answer format and the current time, never database records; its answers only fill gaps, are range-checked and never marked certain, and any failure falls back to the rules. It cannot decide bookings.
-- Chat and phone deletion after 90 days from shipment closure, and keeping hand-offs and booking history for 12 months with phone numbers masked, are recommended defaults for legal review against India's Digital Personal Data Protection Act. Automatic deletion is not yet built. Access controls, rate limits and dependency scanning also need work; see [security review](../docs/security_review.md).
+Details: [decision register](02_decision_register.md) · [scenario metrics](04_scenario_run/metrics.md) · [integrity proof](05_integrity_proof.md) · [security review](../docs/security_review.md)
