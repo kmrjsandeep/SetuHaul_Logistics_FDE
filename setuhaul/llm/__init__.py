@@ -133,7 +133,8 @@ class HostedBackend:
             remote = Understanding.model_validate_json(raw.strip().removeprefix("```json").removesuffix("```").strip())
             return merge(local, remote, now)
         except Exception as exc:
-            log.warning(json.dumps({"event": "llm_fallback", "provider": self.provider, "error_type": type(exc).__name__}))
+            status = getattr(getattr(exc, "response", None), "status_code", None)
+            log.warning(json.dumps({"event": "llm_fallback", "provider": self.provider, "error_type": type(exc).__name__, "status": status}))
             return local
 
 
