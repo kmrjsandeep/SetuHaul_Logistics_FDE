@@ -199,9 +199,10 @@ def test_invalid_inputs_rejected():
 def test_option_taken_by_another_driver_gets_fresh_options(db, clock):
     a, c = offer(db, clock), offer(db, clock, 'SHP1007', 'DRV007')
     slot = a.options[0].slot_id
-    assert c.options[0].slot_id == slot
+    same = next(o for o in c.options if o.slot_id == slot)  # HIGH is weighing it: still offered to NORMAL, marked, last
+    assert same.priority_contested and c.options[-1] == same
     assert b.hold(db, a.options[0].option_id, DRV('DRV006'), 'hold-key-1', clock=clock).status == 'HELD'
-    loser = b.hold(db, c.options[0].option_id, DRV('DRV007'), 'hold-key-2', clock=clock)
+    loser = b.hold(db, same.option_id, DRV('DRV007'), 'hold-key-2', clock=clock)
     assert loser.status == 'STALE_OPTION' and 'LIVE_HOLD' in loser.reasons
     assert loser.fresh_options.options and slot not in {o.slot_id for o in loser.fresh_options.options}
     assert 'fresh options' in loser.message
@@ -242,9 +243,9 @@ def test_expired_hold_is_swept_by_next_transaction(db, clock):
     h = held(db, clock)
     clock.advance(timedelta(minutes=6))
     other = offer(db, clock, 'SHP1007', 'DRV007')  # the offer transaction expires the stale hold first
-    assert other.options[0].slot_id == h.slot_id
+    freed = next(o for o in other.options if o.slot_id == h.slot_id)
     assert q(db, 'SELECT state FROM slot_holds WHERE hold_id=?', (h.hold_id,)) == [('EXPIRED',)]
-    assert b.hold(db, other.options[0].option_id, DRV('DRV007'), 'hold-key-2', clock=clock).status == 'HELD'
+    assert b.hold(db, freed.option_id, DRV('DRV007'), 'hold-key-2', clock=clock).status == 'HELD'
 
 
 # ------------------------------------------------------------- last line of defence

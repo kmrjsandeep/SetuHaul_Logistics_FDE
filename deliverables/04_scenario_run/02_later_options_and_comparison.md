@@ -6,20 +6,14 @@ Same driver and thread as scenario 1. The driver asks for later slots, asks whic
 **Service:** Possible slots at SetuHaul Jaipur Distribution Centre for arrival 11:10, starting from 14:00, finishing by 15:00: 1) dock D1 at 14:00; 2) dock D3 at 14:00; 3) dock D4 at 14:00. None is reserved yet. Reply with a number to book one.
 
 **[09:34] Arjun Das (DRV012):** Which is faster?
-**Service:** Here are your options again. Nothing is booked yet: to choose one, reply with its number. Possible slots at SetuHaul Jaipur Distribution Centre for arrival 11:10, starting from 14:00, finishing by 15:00: 1) dock D1 at 14:00; 2) dock D3 at 14:00; 3) dock D4 at 14:00. None is reserved yet. Reply with a number to book one.
+**Service:** Nothing is booked. Comparing your 3 options: they all start at 14:00 and unloading finishes by 14:45, so none is faster; the only difference is the dock (D1, D3, D4). The earliest start is 170 min after your 11:10 arrival. None needs warehouse approval. Reply with a number to book one.
 
-**Comparison of the later options (computed by this script from the option data, because the service only re-lists options and does not compare them itself, see Known gaps):**
-
-| # | Dock | Starts | Unload ends | Minutes after the 11:10 arrival | Needs warehouse approval |
-|---|---|---|---|---:|---|
-| 1 | D1 | 14:00 | 14:45 | 170 | no |
-| 2 | D3 | 14:00 | 14:45 | 170 | no |
-| 3 | D4 | 14:00 | 14:45 | 170 | no |
+**What this shows (comparison):** the service answered the question itself from the option data it had just checked: all the later options start and finish at the same time, so it said none is faster and that only the dock differs, how long after the driver's arrival the earliest one starts, and whether any needs warehouse approval. Nothing was held or booked.
 
 **[09:35] Arjun Das (DRV012):** Is D3 at 14:00 better than D1 at 14:00?
-**Service:** Dock D3 at 14:00 is option 2 and is still possible. Nothing is booked. To book it, reply 2. Possible slots at SetuHaul Jaipur Distribution Centre for arrival 11:10, starting from 14:00, finishing by 15:00: 1) dock D1 at 14:00; 2) dock D3 at 14:00; 3) dock D4 at 14:00. None is reserved yet. Reply with a number to book one.
+**Service:** Nothing is booked. Comparing option 2 and option 1: both start at 14:00 and unloading finishes by 14:45, so neither is faster; the only difference is the dock (D3, D1). The earliest start is 170 min after your 11:10 arrival. None needs warehouse approval. Reply with a number to book one.
 
-**What this shows (question about named slots):** the driver named two slots in a question. The service answered and booked nothing (checked in the database: no hold, no appointment). Only an explicit choice books.
+**What this shows (question about named slots):** the driver named two slots in a question. The service compared exactly those two and booked nothing (checked in the database: no hold, no appointment). Only an explicit choice books.
 
 **[09:35] Arjun Das (DRV012):** 2
 **Service:** Booked and confirmed: dock D3 at 14:00 at SetuHaul Jaipur Distribution Centre.

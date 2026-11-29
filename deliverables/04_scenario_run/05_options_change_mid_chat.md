@@ -17,7 +17,7 @@ Three real-world changes happen while a driver is mid-conversation: a cancellati
 **[09:57] Sandeep Meena (DRV004):** Anything after 1 pm?
 **Service:** Possible slots at SetuHaul Jaipur Distribution Centre now that you are at the gate, starting from 13:00: 1) dock D1 at 13:00; 2) dock D3 at 13:00; 3) dock D1 at 14:00; 4) dock D1 at 15:00; 5) dock D3 at 15:00. None is reserved yet. Reply with a number to book one.
 
-**What this shows (cancellation frees capacity):** the 13:00 slot on D1 that was taken a minute ago is offered again as option 1, because the cancellation released it.
+**What this shows (cancellation frees capacity):** dock D1 at 13:00, taken a few minutes ago, is offered again as option 1, because the cancellation released it.
 
 **[09:58] Event:** Dock D1 breaks down (door jammed) from 09:30 with no end time, after the options above were shown. It is written into the dock status records.
 

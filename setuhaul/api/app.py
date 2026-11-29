@@ -362,7 +362,13 @@ def create_app(db_path: str | Path = RUNTIME_DB, tokens: dict | None = None, clo
     def escalations(p=Depends(coordinator)):
         with closing(connect(db_path)) as db:
             db.row_factory = __import__('sqlite3').Row
-            rows = db.execute('SELECT e.* FROM escalations e JOIN shipments s ON s.shipment_id=e.shipment_id WHERE s.destination_facility_id=? ORDER BY e.created_at', (p.facility_id,)).fetchall()
+            # A case with no shipment yet (the driver never said which) is shown at every facility the driver has an
+            # active shipment for. Safety cases come first.
+            rows = db.execute("""SELECT e.* FROM escalations e LEFT JOIN shipments s ON s.shipment_id=e.shipment_id
+                WHERE (s.destination_facility_id=? OR (e.shipment_id IS NULL AND EXISTS (SELECT 1 FROM shipments d
+                WHERE d.driver_id=e.driver_id AND d.destination_facility_id=? AND d.current_status NOT IN ('CANCELLED','COMPLETED'))))
+                ORDER BY CASE WHEN e.status='OPEN' AND e.reason_code='SAFETY_EMERGENCY' THEN 0 ELSE 1 END, e.created_at""",
+                (p.facility_id, p.facility_id)).fetchall()
             return [dict(row) for row in rows]
 
     @app.post('/v1/escalations/{escalation_id}/resolve')
@@ -371,7 +377,10 @@ def create_app(db_path: str | Path = RUNTIME_DB, tokens: dict | None = None, clo
             db.execute('BEGIN IMMEDIATE')
             row = db.execute('SELECT shipment_id, status FROM escalations WHERE escalation_id=?', (escalation_id,)).fetchone()
             if not row: raise HTTPException(404, 'NOT_FOUND')
-            scoped(db, p, row[0])
+            if not db.execute("""SELECT 1 FROM escalations e LEFT JOIN shipments s ON s.shipment_id=e.shipment_id
+                WHERE e.escalation_id=? AND (s.destination_facility_id=? OR (e.shipment_id IS NULL AND EXISTS (SELECT 1 FROM shipments d
+                WHERE d.driver_id=e.driver_id AND d.destination_facility_id=? AND d.current_status NOT IN ('CANCELLED','COMPLETED'))))""", (escalation_id, p.facility_id, p.facility_id)).fetchone():
+                raise HTTPException(404, 'NOT_FOUND')
             scope = 'API-RESOLVE:' + p.id
             digest = hashlib.sha256(json.dumps([escalation_id, body.reason]).encode()).hexdigest()
             prior = db.execute('SELECT request_hash, response_json FROM idempotency_keys WHERE scope=? AND key=?', (scope, key)).fetchone()

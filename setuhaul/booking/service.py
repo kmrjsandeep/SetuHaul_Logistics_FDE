@@ -25,7 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 from setuhaul import capacity
 from setuhaul.clock import IST, FixedClock
-from setuhaul.config import HOLD_TTL, LEGACY_PENDING_BASE, PENDING_CONFIRMATION_TTL
+from setuhaul.config import HOLD_TTL, LEGACY_PENDING_BASE, PENDING_CONFIRMATION_TTL, PRIORITY_OFFER_WINDOW
 
 MAX_OPTIONS = 5
 ACTIVE = ("PENDING_CONFIRMATION", "CONFIRMED", "IN_PROGRESS")
@@ -60,6 +60,9 @@ class Option(BaseModel):
     start: datetime
     finish: datetime
     needs_human_approval: bool
+    # Decision 7: a higher-priority load is weighing this slot right now. Still offered (nobody is bumped and the
+    # first confirmation wins), but listed after the uncontested slots.
+    priority_contested: bool = False
 
 
 class OfferResult(BaseModel):
@@ -391,13 +394,50 @@ def run_sweeper(db: sqlite3.Connection, deliver: Callable[[Notice], None], clock
 
 # ---------------------------------------------------------------- offers (reserve nothing)
 
+_PRIORITY_RANK = {"CRITICAL": 0, "HIGH": 1, "NORMAL": 2, "LOW": 3}
+
+
+def _priority_contested_slots(db, shipment: dict, now: datetime) -> set[str]:
+    """Slots in the latest, still-undecided option set of any higher-priority shipment at the same facility."""
+    mine = _PRIORITY_RANK.get(shipment["priority_code"], 4)
+    if mine == 0:
+        return set()
+    rows = _rows(db, """SELECT o.shipment_id, o.slot_ids_json, v.created_at, s.priority_code FROM booking_options o
+        JOIN shipments s ON s.shipment_id=o.shipment_id
+        JOIN option_set_versions v ON v.shipment_id=o.shipment_id AND v.option_version=o.option_version
+        WHERE s.destination_facility_id=? AND o.shipment_id<>?
+          AND o.option_version=(SELECT MAX(x.option_version) FROM option_set_versions x WHERE x.shipment_id=o.shipment_id)""",
+                 (shipment["destination_facility_id"], shipment["shipment_id"]))
+    contested, decided = set(), {}
+    for r in rows:
+        offered = _dt(r["created_at"])
+        if _PRIORITY_RANK.get(r["priority_code"], 4) >= mine or not (now - PRIORITY_OFFER_WINDOW <= offered <= now):
+            continue
+        if r["shipment_id"] not in decided:  # they picked something (hold or booking change) after seeing the set
+            later = [x["t"] for x in _rows(db, """SELECT created_at AS t FROM slot_holds WHERE shipment_id=?
+                UNION ALL SELECT updated_at AS t FROM appointments WHERE shipment_id=?""", (r["shipment_id"], r["shipment_id"]))]
+            # Only what happened between the offer and now counts; rows stamped later (snapshot data) are not yet known.
+            decided[r["shipment_id"]] = any(t and offered <= _dt(t) <= now for t in later)
+        if not decided[r["shipment_id"]]:
+            contested.update(json.loads(r["slot_ids_json"]))
+    return contested
+
+
 def _offer_tx(db, shipment: dict, arrival: datetime, latest: datetime | None, prefs: dict,
               review_reasons: list[str], now: datetime) -> OfferResult:
     current = _current(db, shipment["shipment_id"])
     ignore = {current["appointment_id"]} if current and current["appointment_status"] != "IN_PROGRESS" else set()
     feas = capacity.feasible_slots(shipment["shipment_id"], arrival, latest, prefs, db=db,
                                    clock=FixedClock(now), ignore_appointment_ids=ignore)
-    picks = [o for o in feas.options if not current or o.slot_id != current["slot_id"]][:MAX_OPTIONS]
+    possible = [o for o in feas.options if not current or o.slot_id != current["slot_id"]]
+    # Decision 7 (reorder only): free slots first, then slots a higher-priority load is weighing. Those stay visible
+    # (at least one place is kept for them) and marked; nobody is bumped and the first confirmation still wins.
+    contested = _priority_contested_slots(db, shipment, now)
+    flagged = {o.slot_id for o in possible if contested & set(o.slot_ids)}
+    free = [o for o in possible if o.slot_id not in flagged]
+    weighed = [o for o in possible if o.slot_id in flagged]
+    head = free[:MAX_OPTIONS - 1] if weighed else free[:MAX_OPTIONS]
+    picks = head + weighed[:MAX_OPTIONS - len(head)]
     version = db.execute("SELECT COALESCE(MAX(option_version),0)+1 FROM option_set_versions WHERE shipment_id=?",
                          (shipment["shipment_id"],)).fetchone()[0]
     # Every search gets a version, even an empty one, so older sets are stale from this moment.
@@ -411,7 +451,8 @@ def _offer_tx(db, shipment: dict, arrival: datetime, latest: datetime | None, pr
                     _ts(o.start), _ts(o.finish), int(needs), json.dumps(review_reasons), _ts(arrival),
                     _ts(latest) if latest else None, json.dumps(prefs, sort_keys=True), _ts(now)))
         options.append(Option(option_id=oid, option_version=version, slot_id=o.slot_id, dock_id=o.dock_id,
-                              start=o.start, finish=o.finish, needs_human_approval=needs))
+                              start=o.start, finish=o.finish, needs_human_approval=needs,
+                              priority_contested=o.slot_id in flagged))
     if options:
         msg = "These slots are possible; none is reserved until you pick one: " + ", ".join(
             f"{i}) {x.dock_id.rsplit('-', 1)[-1]} at {_hhmm(x.start)}" + (" (needs warehouse approval)" if x.needs_human_approval else "")

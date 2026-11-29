@@ -24,7 +24,7 @@ Four more drivers contact Jaipur within a few minutes, each with a different nee
 **Service:** What time do you expect to reach SetuHaul Jaipur Distribution Centre? Please include AM or PM.
 
 **[09:45] Kailash Gurjar (DRV013):** reaching 11:00 am
-**Service:** Possible slots at SetuHaul Jaipur Distribution Centre for arrival 11:00: 1) dock D1 at 13:00; 2) dock D3 at 13:00; 3) dock D4 at 13:00; 4) dock D1 at 14:00; 5) dock D4 at 14:00. None is reserved yet. Reply with a number to book one. Note: your request for dock D2 at 11:00 is still waiting for the warehouse (answer by 16:45).
+**Service:** Possible slots at SetuHaul Jaipur Distribution Centre for arrival 11:00: 1) dock D1 at 13:00; 2) dock D3 at 13:00; 3) dock D1 at 14:00; 4) dock D1 at 15:00; 5) dock D4 at 13:00 (a higher-priority load is also considering it). None is reserved yet. Reply with a number to book one. Note: your request for dock D2 at 11:00 is still waiting for the warehouse (answer by 16:45).
 
 **[09:47] Deepak Saini (DRV010):** Reaching 10:55 am, which slots are possible?
 **Service:** Possible slots at SetuHaul Jaipur Distribution Centre for arrival 10:55: 1) dock D5 at 12:00; 2) dock D5 at 13:00; 3) dock D5 at 14:00; 4) dock D5 at 15:00; 5) dock D5 at 16:00. Nothing is reserved or booked. If you want one, reply with its number.
@@ -36,8 +36,8 @@ Four more drivers contact Jaipur within a few minutes, each with a different nee
 
 | Appointment | Shipment | Status | Dock | Start | Answer due |
 |---|---|---|---|---|---|
-| APT-EE530024D151 | SHP1010 | CONFIRMED | D5 | 12:00 | — |
-| APT-726EC846B8EC | SHP1016 | PENDING_CONFIRMATION | D6 | 12:30 | 09:53 |
-| APT-23D7D38B044F | SHP1012 | CONFIRMED | D3 | 14:00 | — |
+| APT-2D05ACB1504F | SHP1010 | CONFIRMED | D5 | 12:00 | — |
+| APT-172DD4B1F0C0 | SHP1016 | PENDING_CONFIRMATION | D6 | 12:30 | 09:53 |
+| APT-E3615740FFB7 | SHP1012 | CONFIRMED | D3 | 14:00 | — |
 
 **What this shows:** the heavy load only ever saw the heavy dock (D6), and its booking went to the warehouse because heavy-dock changes need a human. The reefer saw only the reefer dock (D5) and was booked at once. The urgent driver DRV014 already had a request waiting for the warehouse, so the service told them plainly and booked nothing new (one open request per truck). The driver DRV013 was shown options and reminded of their waiting request. No slot appears twice in the table above.

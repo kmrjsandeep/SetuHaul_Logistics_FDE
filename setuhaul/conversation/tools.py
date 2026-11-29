@@ -474,6 +474,27 @@ def escalate_to_coordinator(db: sqlite3.Connection, request: EscalationRequest |
     return EscalationRecord(escalation_id=eid, created=True, created_at=now, sla_due_at=due, handoff=handoff)
 
 
+def raise_escalation(db: sqlite3.Connection, escalation_id: str, reason_code: str, driver_message: str, clock=None) -> None:
+    """An open case gets a more serious reason (a safety report after a no-slot hand-off): update it in place."""
+    now = (clock or FixedClock()).now()
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        row = _row(db, "SELECT handoff_json FROM escalations WHERE escalation_id=? AND status='OPEN'", (escalation_id,))
+        if row:
+            handoff = json.loads(row["handoff_json"])
+            handoff["previous_reason_code"] = handoff.get("reason_code")
+            handoff["reason_code"] = reason_code
+            handoff["driver_messages"] = (handoff.get("driver_messages") or []) + [driver_message]
+            handoff["raised_at"] = now.isoformat()
+            db.execute("UPDATE escalations SET reason_code=?, handoff_json=? WHERE escalation_id=?",
+                       (reason_code, json.dumps(handoff, sort_keys=True, default=str), escalation_id))
+        db.execute("COMMIT")
+    except BaseException:
+        if db.in_transaction:
+            db.execute("ROLLBACK")
+        raise
+
+
 def suggested_actions_for(codes: list[str], ctx: ShipmentContext | None) -> list[str]:
     """Next steps a coordinator can take, derived from why the automatic search failed."""
     actions = []

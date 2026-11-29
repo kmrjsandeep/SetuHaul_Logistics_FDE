@@ -23,7 +23,7 @@ Two cases have no safe automatic answer. First, DRV006's Gurugram shipment: the 
 |---|---|
 | Driver | Mohammed Salim (DRV015), +91-9000010015 |
 | Shipment | {"appointment_problems": [], "checked_in_at": null, "communication_issues": ["OM004 EMAIL to night.shift@setuhaul.example 'Reefer slot exception for SHP1015' is FAILED (not a confirmation)"], "current_appointment": {"appointment_id": "APT1015A", "dock": "D5", "end": "2026-08-04T18:00:00+05:30", "slot_id": "SLOT-JAI-066", "start": "2026-08-04T17:00:00+05:30", "status": "CONFIRMED"}, "expected_unload_min": 60, "facility": "SetuHaul Jaipur Distribution Centre", "load_weight_kg": 15000, "open_pending_request": null, "order_reference": "ORD-260804-015", "priority": "HIGH", "required_dock_type": "RE |
-| Facts gathered | {"ask_only": false, "cause": "traffic", "delay_kind": null, "delay_minutes": null, "earliest_start": null, "eta": "2026-08-04T18:30:00+05:30", "eta_confidence": "HIGH", "eta_source": "DRIVER", "latest_finish": null, "latest_finish_answered": false, "needs_latest_finish": false} |
+| Facts gathered | {"ask_only": false, "cause": "traffic", "claims_arrived": false, "delay_kind": null, "delay_minutes": null, "earliest_start": null, "eta": "2026-08-04T18:30:00+05:30", "eta_confidence": "HIGH", "eta_source": "DRIVER", "latest_finish": null, "latest_finish_answered": false, "needs_latest_finish": false} |
 | ETA and confidence | 18:30 (HIGH (DRIVER)) |
 | What was tried | identify_driver_and_shipment → IDENTIFIED SHP1015 thread link; get_shipment_context → {'checked_in_at': None, 'current_appointment': 'APT1015A', '; get_feasible_options → {'blocked_by': {'that slot is not open': 3, 'the dock is clo |
 | Why it failed | 3 compatible slot(s): that slot is not open / 3 compatible slot(s): the dock is closed then (maintenance) |
@@ -47,7 +47,7 @@ Two cases have no safe automatic answer. First, DRV006's Gurugram shipment: the 
   "driver_messages": [
     "Evening traffic. ETA 6:30. Can the reefer unload tonight?"
   ],
-  "escalation_id": "ESC-F7D80E0F9B5C",
+  "escalation_id": "ESC-0DB83AFEBA1D",
   "eta": "2026-08-04T18:30:00+05:30",
   "eta_confidence": "HIGH (DRIVER)",
   "facility_contacts": [
@@ -73,6 +73,7 @@ Two cases have no safe automatic answer. First, DRV006's Gurugram shipment: the 
   "facts": {
     "ask_only": false,
     "cause": "traffic",
+    "claims_arrived": false,
     "delay_kind": null,
     "delay_minutes": null,
     "earliest_start": null,
@@ -174,7 +175,7 @@ Two cases have no safe automatic answer. First, DRV006's Gurugram shipment: the 
 |---|---|
 | Driver | Manoj Sharma (DRV006), +91-9000010006 |
 | Shipment | {"appointment_problems": [], "checked_in_at": null, "communication_issues": [], "current_appointment": null, "expected_unload_min": 45, "facility": "SetuHaul Gurugram Cross-Dock", "load_weight_kg": 7200, "open_pending_request": null, "order_reference": "ORD-260804-021", "priority": "NORMAL", "required_dock_type": "STANDARD", "shipment_id": "SHP1021", "status": "ASSIGNED", "temperature_control": false} |
-| Facts gathered | {"ask_only": true, "cause": null, "delay_kind": null, "delay_minutes": null, "earliest_start": null, "eta": "2026-08-04T19:00:00+05:30", "eta_confidence": "HIGH", "eta_source": "DRIVER", "latest_finish": null, "latest_finish_answered": false, "needs_latest_finish": false} |
+| Facts gathered | {"ask_only": true, "cause": null, "claims_arrived": false, "delay_kind": null, "delay_minutes": null, "earliest_start": null, "eta": "2026-08-04T19:00:00+05:30", "eta_confidence": "HIGH", "eta_source": "DRIVER", "latest_finish": null, "latest_finish_answered": false, "needs_latest_finish": false} |
 | ETA and confidence | 19:00 (HIGH (DRIVER)) |
 | What was tried | identify_driver_and_shipment → IDENTIFIED SHP1021 reference in message; get_shipment_context → {'checked_in_at': None, 'current_appointment': None, 'status; get_feasible_options → {'blocked_by': {'it starts before you can be there': 18, 'th |
 | Why it failed | 18 compatible slot(s): the warehouse rules for this site are not on record / 18 compatible slot(s): it starts before you can be there |
@@ -198,7 +199,7 @@ Two cases have no safe automatic answer. First, DRV006's Gurugram shipment: the 
   "driver_messages": [
     "ORD-260804-021 reaching 7 pm, which slots are available?"
   ],
-  "escalation_id": "ESC-D5DC4FD8EB67",
+  "escalation_id": "ESC-158FA3DE2D13",
   "eta": "2026-08-04T19:00:00+05:30",
   "eta_confidence": "HIGH (DRIVER)",
   "facility_contacts": [
@@ -218,6 +219,7 @@ Two cases have no safe automatic answer. First, DRV006's Gurugram shipment: the 
   "facts": {
     "ask_only": true,
     "cause": null,
+    "claims_arrived": false,
     "delay_kind": null,
     "delay_minutes": null,
     "earliest_start": null,

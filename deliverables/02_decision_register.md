@@ -147,18 +147,18 @@ IN_PROGRESS and COMPLETED belong to the warehouse floor. The service never chang
 
 ### 7. How do we order simultaneous requests when capacity runs short?
 
-**Decision:** Priority (CRITICAL > HIGH > NORMAL > LOW) decides the **order** in which competing requests are ranked and offered. It never takes away a slot that is already confirmed, held or in progress. Between two drivers who want the same slot, whoever's confirmation commits first wins, and the other gets fresh options. Arriving early never wins automatically. *Sandeep's decision (TEAM.md decision 3).*
+**Decision:** Priority (CRITICAL > HIGH > NORMAL > LOW) decides the **order** in which competing requests are ranked and offered. It never takes away a slot that is already confirmed, held or in progress. Between two drivers who want the same slot, whoever's confirmation commits first wins, and the other gets fresh options. Arriving early never wins automatically. *Sandeep's decision (TEAM.md decision 3).* **In live chat (Sandeep, 29 November 2026: "reorder only"):** while a higher-priority shipment at the same facility has an undecided option set from the last 10 minutes (`PRIORITY_OFFER_WINDOW`, team setting), a lower-priority driver's list shows free slots first; slots the higher-priority load is weighing are still offered, after the free ones and marked "a higher-priority load is also considering it". At least one place is kept for them. Nothing is reserved by this.
 
-**Reason:** Bumping a driver who already has a confirmation destroys trust in every confirmation. A simple first-commit rule can be proved in the database (decision 13). The ranking function and advisory scheduler rank higher-priority loads first; the live chat handles requests individually and does not yet queue competing offers in priority order ([capacity ranking](../setuhaul/capacity/__init__.py), [conversation workflow](../docs/conversation_agent.md#the-workflow)).
+**Reason:** Bumping a driver who already has a confirmation destroys trust in every confirmation. A simple first-commit rule can be proved in the database (decision 13). Steering lower-priority drivers to free capacity first makes collisions with a higher-priority load less likely without changing who wins a collision ([offer ordering](../setuhaul/booking/service.py), [capacity ranking](../setuhaul/capacity/__init__.py)).
 
 **Trade-off:** Fairness can lose to service level. A LOW-priority truck that confirms first keeps the slot over a CRITICAL truck that confirms seconds later. The critical load then also needs a human approval, so it can end up waiting longer.
 
 **Evidence: the policy tested on competing trucks.**
-- **Real competing drivers, recorded through the API** ([Scenario 4](04_scenario_run/04_competing_drivers.md)). DRV001 (LOW) and DRV009 (CRITICAL) both see D1 13:00. DRV001 confirms first and is booked. DRV009 is told "dock D1 at 13:00 is no longer available (another truck is booked there). Nothing was booked for you", gets fresh options, and their pick goes to warehouse approval (CRITICAL load).
+- **Real competing drivers, recorded through the API** ([Scenario 4](04_scenario_run/04_competing_drivers.md)). DRV009 (CRITICAL) is shown D1 13:00 first. DRV001 (LOW) then sees its free slots first and D1 13:00 last, marked. DRV001 takes it by name before DRV009 confirms and is booked (first confirmation wins). DRV009 is told "dock D1 at 13:00 is no longer available (another truck is booked there). Nothing was booked for you", gets fresh options, and their pick goes to warehouse approval (CRITICAL load).
 - **Ranking of the brief's competing trucks** (ladder 4, rerun for this register with `rank_requests` at 09:00): SHP1014 CRITICAL → SHP1009 CRITICAL → SHP1006 HIGH → SHP1012 NORMAL → SHP1013 NORMAL. Within a priority level, the earliest feasible start goes first, then the shipment id. Test: `test_constraints_and_ranking` ([test_capacity.py](../tests/unit/test_capacity.py)).
 - **Rule comparison on the real snapshot** ([scheduling tool](07_scheduling_tool.md#real-snapshot-comparison)). The priority-respecting dispatch rule has 0 priority violations; first-in-first-out has 2.
-- **Audit of the scenario run** ([metrics, priority-policy audit](04_scenario_run/metrics.md#priority-policy-audit)): 0 violations across 28 audit events and 11 slots touched in the run. That audit is bounded. It does not check priority ordering *across* drivers' offers, which only the unit test covers.
-- Tests: `test_ladder4_two_drivers_same_slot_one_wins_other_gets_fresh_options` ([test_conversation_agent.py](../tests/integration/test_conversation_agent.py)); `test_many_drivers_one_slot_one_winner` ([concurrency](../tests/concurrency/test_booking_race_multiprocess.py)).
+- **Audit of the scenario run** ([metrics, priority-policy audit](04_scenario_run/metrics.md#priority-policy-audit)): 0 violations. It now also recomputes, from the database and independently of the service, which slots a higher-priority load was weighing when each of the 17 displayed sets was shown, and checks that exactly those were marked and listed last.
+- Tests: `test_lower_priority_driver_sees_contested_slots_last_and_marked`, `test_priority_never_reorders_for_a_lower_priority_offer`, `test_contest_ends_when_the_higher_priority_driver_picks_or_the_window_passes`, `test_ladder4_two_drivers_same_slot_one_wins_other_gets_fresh_options` ([test_conversation_agent.py](../tests/integration/test_conversation_agent.py)); `test_many_drivers_one_slot_one_winner` ([concurrency](../tests/concurrency/test_booking_race_multiprocess.py)).
 
 ### 8. (Optional) When does the facility schedule recalculate, which work is fixed, and what is the objective?
 
@@ -226,7 +226,7 @@ A third, for a heavy load asking for a standard dock (THR006): "Sorry, dock D2 a
 
 ### 12. Which decisions need human approval or takeover?
 
-**Decision:** A person approves or takes over in the cases listed below. These are the required boundaries; the implementation gaps below mean the service does not yet enforce all of them. *The approval list is Sandeep's decision (TEAM.md decision 4); the takeover cases come from the brief's boundaries and Sandeep's decisions; items marked "team" are team recommendations.*
+**Decision:** A person approves or takes over in the cases listed below. A takeover ends automatic booking for that conversation: later picks such as "1" get the hand-off reply, and nothing is held or booked. *The approval list is Sandeep's decision (TEAM.md decision 4); the takeover cases come from the brief's boundaries and Sandeep's decisions; items marked "team" are team recommendations.*
 
 **Reason:** The brief says safety, penalties, disputes and no-slot cases carry risk that code should not carry.
 
@@ -239,7 +239,7 @@ A third, for a heavy load asking for a standard dock (THR006): "Sorry, dock D2 a
 | 1 | Warehouse/coordinator **approval** | slot starts after the facility's last new start time (21:00 at Jaipur): `START_AFTER_LAST_NEW_START_TIME_21:00` | `test_start_after_last_new_start_time_goes_pending` |
 | 2 | Approval | reefer or heavy dock change, either direction: `REEFER_OR_HEAVY_DOCK_CHANGE` | `test_heavy_dock_change_goes_pending`; [Scenario 3](04_scenario_run/03_shared_schedule.md) (D6) |
 | 3 | Approval | CRITICAL load: `CRITICAL_LOAD` | `test_critical_load_goes_pending_and_keeps_old_promise`; [Scenario 4](04_scenario_run/04_competing_drivers.md) |
-| 4 | Approval | contradictory data flagged: `CONTRADICTORY_DATA` | `test_contradictory_data_goes_pending`. **Gap:** the booking layer supports this, but the conversation layer never raises the flag yet |
+| 4 | Approval | contradictory data flagged: `CONTRADICTORY_DATA`. The chat raises it when the driver says they are at the gate or yard but there is no gate check-in, or gives an arrival more than 60 minutes earlier than a high-confidence tracking ETA (team setting `ETA_CONTRADICTION_MINUTES`) | `test_contradictory_data_goes_pending`, `test_claim_of_arrival_without_gate_record_needs_approval`, `test_eta_much_earlier_than_tracking_needs_approval` |
 | 5 | Approval | the capacity check itself asks for approval: `CAPACITY_CHECK_REQUIRES_APPROVAL` | [booking states](../docs/booking_states.md#when-a-person-must-approve-decision-4) |
 | 6 | Coordinator **takeover** | no feasible slot: `NO_FEASIBLE_SLOT` (including "the chosen slot was lost and no other safe slot remains") | `test_ladder6_no_reefer_slot_escalates_with_complete_handoff` |
 | 7 | Takeover | site rules missing (Gurugram): `FACILITY_RULES_MISSING` | `test_ladder6_gurugram_has_no_rules_so_escalates` |
@@ -247,8 +247,9 @@ A third, for a heavy load asking for a standard dock (THR006): "Sorry, dock D2 a
 | 9 | Takeover | the driver asks for a person: `DRIVER_ASKED_FOR_COORDINATOR` | [agent.py](../setuhaul/conversation/agent.py); `('need human please','intent','human')` in `test_messages` |
 | 10 | Takeover | the driver asks to cancel: `DRIVER_ASKED_TO_CANCEL` (team: cancelling a delivery is a customer commitment) | [agent.py](../setuhaul/conversation/agent.py) |
 | 11 | Coordinator/warehouse only | approve, reject, no-show (after RULE002's 30 minutes) | `test_driver_cannot_act_as_another_driver_or_coordinator`, `test_no_show_rules` |
-| 12 | Out of the service entirely | penalties, compensation, customer commitments, regulated or hazardous loads (brief: out of scope) | No dedicated approval or takeover path exists; automatic detection and safe handling of these requests are not established |
-| 13 | Takeover | **driver safety and emergencies** (accident, injury, unsafe vehicle). Brief: a person handles these | **Gap:** no detector yet. Such a message is read as a delay. Next step below |
+| 12 | Takeover | penalties, compensation, refunds, detention or demurrage charges, damage claims, hazardous or chemical loads (brief: out of scope): `OUT_OF_SCOPE_REQUEST` | `test_out_of_scope_requests_go_to_a_person` |
+| 13 | Takeover, urgent | **driver safety and emergencies** (accident, injury, unsafe vehicle, brake or steering failure, fire, medical emergency, robbery): `SAFETY_EMERGENCY`. Checked before anything else on every message, even mid-booking; any hold of ours is released; the driver is told to call 112 if anyone is hurt; safety cases lead the coordinator queue; a safety report on an already open case upgrades it. "Nobody injured" alone is not an emergency. Detection is word-based, so it errs towards a person | `test_safety_report_goes_to_a_person_and_never_books`, `test_safety_report_after_options_releases_nothing_booked_and_stops`, `test_safety_report_on_an_open_case_marks_it_urgent`, `test_safety_cases_lead_the_coordinator_queue` |
+| 14 | Visibility | a hand-off made before the shipment is known (the driver never said which of two shipments) is shown to the coordinators of every facility where that driver has an active shipment, and they can resolve it | `test_escalation_without_a_shipment_reaches_the_drivers_facilities` |
 
 The optional language model never takes part in any of these decisions (`test_language_layer_cannot_decide_feasibility_or_commit`).
 
@@ -277,16 +278,12 @@ The optional language model never takes part in any of these decisions (`test_la
 ## Known gaps that affect these decisions
 
 These are honest limits, not open questions. Each has an owner task to raise.
-1. **Safety and emergency messages are not detected** (decision 12, row 13). Next step: detect them, hand off at once, and book nothing.
-2. **Commercial and regulated-load requests lack a demonstrated takeover path** (decision 12, row 12). The absence of a dedicated tool does not prove that messages about these matters are safely diverted.
-3. **Contradictory data is never flagged by the conversation layer** (decision 12, row 4). The booking path exists and is tested; nothing calls it with a reason yet.
-4. **The scheduling tool is not connected** to the chat or booking service (decision 8).
-5. **The service does not compare options** when asked "which is faster?" ([Scenario 2](04_scenario_run/02_later_options_and_comparison.md)). It re-lists them and books nothing.
-6. **Gate-in to dock-in waiting is not measured**; it is reported as "not available" ([metrics](04_scenario_run/metrics.md)).
-7. **The retention purge job is not built.** Sandeep decided the periods (Founder decisions 28–29); the job is still outstanding ([review U12](../reviews/U12.md)).
-8. **The founder’s hand-off response rules are incomplete:** 10-minute reefer/critical deadlines, acknowledgement tracking, overdue re-alerts and driver updates are missing ([config](../setuhaul/config.py), [hand-off code](../setuhaul/conversation/tools.py), [API](../setuhaul/api/app.py)). The sweeper is not started automatically and notices are not connected to chat ([booking states](../docs/booking_states.md#known-limits)).
-9. **Live priority ordering is incomplete:** ranking exists but the chat does not queue competing requests for priority-ordered offers ([capacity](../setuhaul/capacity/__init__.py), [workflow](../docs/conversation_agent.md#the-workflow)).
-10. Some older documents still describe an earlier state: [feasibility_check_run.md](../docs/feasibility_check_run.md) ("reservation workflow not implemented") and parts of the [integrity proof](05_integrity_proof.md) ("HTTP message API is still a stub"). Both are now built (`setuhaul/api/app.py`, `tests/integration/test_api.py`).
+1. **Safety, out-of-scope and contradiction detection is word- and rule-based** (decision 12, rows 4, 12, 13). It errs towards a person, but a message worded in a way the patterns do not know can still be read as an ordinary delay.
+2. **The scheduling tool is not connected** to the chat or booking service (decision 8).
+3. **Driver waiting (gate-in to dock-in) is simulated**, not observed: the run records simulated gate-in and dock-in events and reports the wait as simulated ([metrics](04_scenario_run/metrics.md)).
+4. **The retention purge job is not built.** Sandeep decided the periods (Founder decisions 28–29); the job is still outstanding ([review U12](../reviews/U12.md)).
+5. **The founder’s hand-off response rules are incomplete:** 10-minute reefer/critical deadlines, acknowledgement tracking, overdue re-alerts and driver updates are missing ([config](../setuhaul/config.py), [hand-off code](../setuhaul/conversation/tools.py), [API](../setuhaul/api/app.py)). The sweeper is not started automatically and notices are not connected to chat ([booking states](../docs/booking_states.md#known-limits)).
+6. Some older documents still describe an earlier state: [feasibility_check_run.md](../docs/feasibility_check_run.md) ("reservation workflow not implemented") and parts of the [integrity proof](05_integrity_proof.md) ("HTTP message API is still a stub"). Both are now built (`setuhaul/api/app.py`, `tests/integration/test_api.py`).
 
 ## Open questions for Sandeep
 

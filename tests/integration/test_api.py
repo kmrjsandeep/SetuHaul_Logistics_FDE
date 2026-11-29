@@ -168,3 +168,34 @@ def test_question_naming_a_slot_never_books_it(api):
     # An explicit choice by number still books.
     assert _say(client, 'driver-a', 'DRV006', 'THR001', 99, '1')['kind'] in ('CONFIRMED', 'PENDING_CONFIRMATION')
     db.close()
+
+
+def test_escalation_without_a_shipment_reaches_the_drivers_facilities(api):
+    """DRV006 has shipments at Jaipur and Gurugram and never says which: both coordinators see the case."""
+    client, _, _ = api
+    texts = ['Running late, ETA 2 pm', 'hmm', 'not sure', 'dunno', 'what']
+    last = None
+    for i, text in enumerate(texts):
+        mid = f'noship-{i}'
+        last = client.post('/v1/driver/messages', json={'driver_id': 'DRV006', 'message_id': mid, 'thread_id': 'THR-NOSHIP',
+                                                        'text': text},
+                           headers=headers('driver-a', mid)).json()
+        if last['kind'] == 'ESCALATED':
+            break
+    assert last['kind'] == 'ESCALATED' and last['shipment_id'] is None
+    for coordinator in ('coordinator', 'other-facility'):
+        queue = client.get('/v1/escalations', headers=headers(coordinator)).json()
+        assert last['escalation_id'] in [e['escalation_id'] for e in queue]
+    resolved = client.post(f"/v1/escalations/{last['escalation_id']}/resolve", json={'reason': 'called the driver'},
+                           headers=headers('coordinator', 'resolve-noship'))
+    assert resolved.status_code == 200 and resolved.json()['status'] == 'RESOLVED'
+
+
+def test_safety_cases_lead_the_coordinator_queue(api):
+    client, _, _ = api
+    for mid, text in (('queue-msg-1', 'I need a human please'), ('queue-msg-2', 'Accident on the highway, the cleaner is injured')):
+        reply = client.post('/v1/driver/messages', json={'driver_id': 'DRV001', 'message_id': mid, 'thread_id': 'THR-Q' + mid,
+                                                         'text': text}, headers=headers('driver-b', mid))
+        assert reply.status_code == 200 and reply.json()['kind'] == 'ESCALATED', reply.text
+    queue = [e for e in client.get('/v1/escalations', headers=headers('coordinator')).json() if e['status'] == 'OPEN']
+    assert queue[0]['reason_code'] == 'SAFETY_EMERGENCY'

@@ -480,3 +480,150 @@ def test_bare_meridian_reply_answers_the_pending_question(db, reply):
     assert first.kind == 'ASK' and '12:45 AM or PM' in first.text
     shown = c.say(reply)
     assert shown.kind == 'OPTIONS', shown.text
+
+
+# ------------------------------------------------------------------ human takeover (decision 12)
+
+def current_slot(db, shipment):
+    return q(db, "SELECT slot_id, appointment_status FROM appointments WHERE shipment_id=? AND is_current=1", (shipment,))
+
+
+@pytest.mark.parametrize('report', ['Had an accident, the driver is injured. Reaching 2 pm',
+                                    'Brakes failed, the truck is unsafe to drive. ETA 3 pm',
+                                    'Medical emergency, I am in hospital'])
+def test_safety_report_goes_to_a_person_and_never_books(db, report):
+    before = current_slot(db, 'SHP1017')
+    c = Chat(db, 'DRV001', 'THR-SAFE', '10:02')
+    r = c.say(report)
+    assert r.kind == 'ESCALATED' and '112' in r.text and not r.options
+    assert c.say('1').kind == 'ESCALATED'
+    assert c.say('book dock D1 at 14:00').kind == 'ESCALATED'
+    assert current_slot(db, 'SHP1017') == before
+    assert q(db, "SELECT reason_code FROM escalations WHERE driver_id='DRV001'") == [('SAFETY_EMERGENCY',)]
+    assert q(db, "SELECT count(*) FROM slot_holds WHERE shipment_id='SHP1017' AND state='HELD'")[0][0] == 0
+
+
+def test_a_note_that_nobody_is_hurt_is_not_an_emergency(db):
+    r = Chat(db, 'DRV001', 'THR-OK', '10:02').say('Tyre puncture, nobody injured. Reaching 2 pm')
+    assert r.kind == 'OPTIONS'
+
+
+def test_safety_report_after_options_releases_nothing_booked_and_stops(db):
+    c, shown = thr011_to_options(db)
+    before = current_slot(db, 'SHP1017')
+    r = c.say('Wait, there was a collision, someone is hurt')
+    assert r.kind == 'ESCALATED' and '112' in r.text
+    assert c.say('1').kind == 'ESCALATED'
+    assert current_slot(db, 'SHP1017') == before
+
+
+def test_safety_report_on_an_open_case_marks_it_urgent(db):
+    c = Chat(db, 'DRV001', 'THR-UP', '10:02')
+    assert c.say('I need a human please').kind == 'ESCALATED'
+    r = c.say('Now the truck caught fire')
+    assert r.kind == 'ESCALATED' and '112' in r.text
+    assert q(db, "SELECT reason_code, status FROM escalations WHERE driver_id='DRV001'") == [('SAFETY_EMERGENCY', 'OPEN')]
+
+
+@pytest.mark.parametrize('text', ['Who pays the detention charge if I wait?', 'I carry hazardous chemicals, ETA 2 pm',
+                                  'I want compensation for the delay'])
+def test_out_of_scope_requests_go_to_a_person(db, text):
+    r = Chat(db, 'DRV001', 'THR-SCOPE', '10:02').say(text)
+    assert r.kind == 'ESCALATED'
+    assert q(db, "SELECT reason_code FROM escalations WHERE driver_id='DRV001'") == [('OUT_OF_SCOPE_REQUEST',)]
+
+
+def test_claim_of_arrival_without_gate_record_needs_approval(db):
+    assert not q(db, "SELECT 1 FROM facility_checkins WHERE shipment_id='SHP1017' AND gate_in_ts IS NOT NULL")
+    c = Chat(db, 'DRV001', 'THR-GATE', '10:02')
+    shown = c.say('I am at the gate now, give me a dock')
+    assert shown.kind == 'OPTIONS' and 'no check-in' in shown.text
+    assert all(o.needs_approval for o in shown.options)
+    picked = c.say('1')
+    assert picked.kind == 'PENDING_CONFIRMATION', picked.text
+    reasons = q(db, "SELECT review_reasons_json FROM booking_options WHERE option_id=?", (shown.options[0].option_id,))
+    assert 'DRIVER_SAYS_ARRIVED_BUT_NO_GATE_CHECKIN' in reasons[0][0]
+
+
+def test_eta_much_earlier_than_tracking_needs_approval(db, monkeypatch):
+    from setuhaul.conversation.tools import BackendEta
+    real = tools.get_shipment_context
+
+    def with_tracking(*args, **kwargs):
+        ctx = real(*args, **kwargs)
+        if ctx:
+            ctx.backend_eta = BackendEta(eta=D('15:30'), confidence='HIGH', source='TELEMATICS', recorded_at=D('09:50'))
+        return ctx
+    monkeypatch.setattr(tools, 'get_shipment_context', with_tracking)
+    c = Chat(db, 'DRV001', 'THR-ETA', '10:02')
+    shown = c.say('Reaching 1 pm')
+    assert shown.kind == 'OPTIONS' and all(o.needs_approval for o in shown.options)
+    assert c.say('1').kind == 'PENDING_CONFIRMATION'
+
+
+# ------------------------------------------------------------------ decision 7 across drivers
+
+def _critical_sees_options(db, at='09:50'):
+    c = Chat(db, 'DRV009', 'THR-CRIT', at)
+    r = c.say('Late. ORD-260804-009 reaching 12:30 pm, which slots are possible?')
+    assert r.kind == 'OPTIONS', r.text
+    return c, r
+
+
+def test_lower_priority_driver_sees_contested_slots_last_and_marked(db):
+    crit, crit_shown = _critical_sees_options(db)
+    weighed = {(o.dock, o.start) for o in crit_shown.options}
+    low, low_shown = thr011_to_options(db, at='09:51')
+    marks = [o.priority_contested for o in low_shown.options]
+    assert any(marks) and not all(marks)  # free slots offered first, the weighed ones still visible
+    assert marks == sorted(marks)  # every uncontested slot comes before every contested one
+    assert all(((o.dock, o.start) in weighed) for o in low_shown.options if o.priority_contested)
+    assert 'higher-priority load is also considering it' in low_shown.text
+    # Nobody is bumped: the lower-priority driver may still take a contested slot, and the first confirmation wins.
+    pick = next(o for o in low_shown.options if o.priority_contested)
+    assert low.say(str(pick.n)).kind in ('CONFIRMED', 'PENDING_CONFIRMATION')
+    lost = crit.say(str(next(o.n for o in crit_shown.options if (o.dock, o.start) == (pick.dock, pick.start))))
+    assert lost.kind in ('OPTIONS', 'ESCALATED') and 'no longer available' in lost.text
+
+
+def test_priority_never_reorders_for_a_lower_priority_offer(db):
+    thr011_to_options(db, at='09:49')  # LOW driver is looking first
+    _, crit_shown = _critical_sees_options(db, at='09:50')
+    assert not any(o.priority_contested for o in crit_shown.options)
+
+
+def test_contest_ends_when_the_higher_priority_driver_picks_or_the_window_passes(db):
+    crit, crit_shown = _critical_sees_options(db)
+    late = thr011_to_options(db, at='10:01')[1]  # 11 minutes later: the window has passed
+    assert not any(o.priority_contested for o in late.options)
+    crit2, shown2 = _critical_sees_options(db, at='10:02')
+    crit2.say('1')  # they decided
+    after = Chat(db, 'DRV001', 'THR-AFTER', '10:03').say('What slots are possible after 1 PM if I reach around 12:45 pm?')
+    assert not any(o.priority_contested for o in after.options)
+
+
+# ------------------------------------------------------------------ comparing options in chat
+
+def test_which_is_faster_explains_differences_and_books_nothing(db):
+    c, shown = thr011_to_options(db)
+    r = c.say('Which is faster?')
+    assert r.kind == 'OPTIONS' and r.text.startswith('Nothing is booked. Comparing your')
+    assert 'fastest' in r.text or 'none is faster' in r.text
+    assert 'min after your 12:45 arrival' in r.text
+    assert q(db, "SELECT count(*) FROM slot_holds")[0][0] == 0
+
+
+def test_tied_options_are_called_a_tie(db):
+    c, shown = thr011_to_options(db)
+    same = [o for o in shown.options if o.start == shown.options[0].start]
+    assert len(same) >= 2
+    r = c.say(f'Is {same[1].dock} at {same[1].start:%H:%M} better than {same[0].dock} at {same[0].start:%H:%M}?')
+    assert r.kind == 'OPTIONS' and 'neither is faster' in r.text and f'option {same[1].n} and option {same[0].n}' in r.text
+    assert q(db, "SELECT count(*) FROM slot_holds")[0][0] == 0
+
+
+def test_different_options_name_the_fastest(db):
+    c, shown = thr011_to_options(db)
+    later = next(o for o in shown.options if o.start > shown.options[0].start)
+    r = c.say(f'Compare {shown.options[0].dock} at {shown.options[0].start:%H:%M} and {later.dock} at {later.start:%H:%M}')
+    assert f'{shown.options[0].n}) dock {shown.options[0].dock}' in r.text and '(fastest)' in r.text and 'min later' in r.text

@@ -20,15 +20,17 @@ Tests: `tests/integration/test_conversation_agent.py` (ladder levels 1–6 on th
 
 | Step | What happens | Decided by |
 | --- | --- | --- |
+| 0. Safety first | Every message is checked for an accident, injury, unsafe vehicle or other emergency before anything else, even mid-booking. If found: release any hold of ours, tell the driver to call 112 if anyone is hurt, hand over as `SAFETY_EMERGENCY` (top of the coordinator queue), book nothing from then on. | workflow code |
 | 1. Identify | Thread link, else a shipment/order reference in the text, else the driver's only active shipment. Two or more: ask which. | `identify_driver_and_shipment` (code) |
 | 2. Read the records | Status, current booking, pending request, live hold, gate check-in, latest ETA known at this time, dock closures on the booked slot, failed warehouse messages. | `get_shipment_context` (code) |
-| 3. Stop early | Cancelled: explain, no rebooking. Completed: say so. Unloading now: nothing can change. | workflow code |
+| 3. Stop early | Cancelled: explain, no rebooking. Completed: say so. Unloading now: nothing can change. Penalties, compensation, damage or hazardous loads: hand over (`OUT_OF_SCOPE_REQUEST`). | workflow code |
 | 4. Collect facts | See "What we collect" below. One question per turn. Three failed tries at one question: coordinator. | workflow code |
-| 5. Show options | A versioned option set; nothing reserved. | `get_feasible_options` (capacity check through the booking layer) |
+| 5. Show options | A versioned option set; nothing reserved. Slots a higher-priority load is weighing come last, marked (decision 7). Facts the records contradict (at the gate with no check-in; arrival far earlier than tracking) make every pick need warehouse approval. | `get_feasible_options` (capacity check through the booking layer) |
+| 5a. Compare | "Which is faster?", "is D3 better than D1?": start, unload finish, wait after arrival, approval and priority marks from the option data; ties are called ties. Books nothing. | workflow code |
 | 6. Pick | The driver replies "2", "the second one", "13:00 at D3" or names a slot. A named slot that is not possible gets a reason and alternatives. | workflow code + `check_slot` |
 | 7. Hold, then confirm | Hold for 5 minutes while every check runs again, then confirm at once (TEAM.md decision 2). | `hold_option`, `confirm_hold` (booking layer, one transaction each) |
 | 8. Tell the driver | Booked, requested (with deadline), still held, or "that slot is gone; here are fresh ones". | fixed wording from the booking result |
-| 9. Escalate | No safe slot, missing site rules, the driver asks for a person or to cancel, or facts stay unclear. | `escalate_to_coordinator` |
+| 9. Escalate | Safety, out-of-scope request, no safe slot, missing site rules, the driver asks for a person or to cancel, or facts stay unclear. A hand-off before the shipment is known is visible at every facility where the driver has an active shipment. | `escalate_to_coordinator` |
 
 `release_hold` is used when a hold is still open from an earlier message and the driver says no.
 
@@ -187,5 +189,5 @@ A hold is normally confirmed in the same message. "Held" is shown only when the 
   understanding layer's rule of never guessing AM/PM.
 - Notices written when a hold or pending request expires (`driver_notices`) are not yet shown in the chat; the
   chat page and API task must deliver them.
-- There is no chat API or page yet; the workflow is called directly from Python.
+- Safety, out-of-scope and contradiction checks are word- and rule-based; they lean towards a person but can miss unusual wording.
 - The 15-minute coordinator response deadline is a team recommendation, not a measured service level.

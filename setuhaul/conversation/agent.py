@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field, TypeAdapter
 
 from setuhaul.booking import BookingBusy, BookingResult, OfferResult
 from setuhaul.clock import IST, FixedClock
-from setuhaul.config import MAX_CLARIFICATION_ATTEMPTS
+from setuhaul.config import MAX_CLARIFICATION_ATTEMPTS, PENDING_CONFIRMATION_TTL
 from setuhaul.conversation import tools as T
 from setuhaul.conversation.understanding import TIME, Understanding, _resolve, looks_like_injection
 from setuhaul.llm import Backend, get_backend
@@ -66,6 +66,7 @@ class OptionView(BaseModel):
     start: datetime
     finish: datetime
     needs_approval: bool
+    priority_contested: bool = False
 
 
 class Facts(BaseModel):
@@ -80,6 +81,7 @@ class Facts(BaseModel):
     delay_kind: str | None = None
     cause: str | None = None
     ask_only: bool = False
+    claims_arrived: bool = False
 
 
 class ConversationState(BaseModel):
@@ -153,6 +155,44 @@ _DEFAULT_Q = {
 _NO_LIMIT = re.compile(r"\b(no limit|no deadline|none|any ?time|not needed|no rush|no)\b")
 _BOOK_WORD = re.compile(r"\b(book|take|want|give me|i'?ll take|confirm|choose|select|pick)\b")
 _DECLINE = re.compile(r"\b(no|cancel|release|don'?t|do not|leave it)\b")
+
+# Decision 12, row 13: safety and emergencies go to a person, never to booking. Erring towards a person is safe.
+_SAFETY = re.compile(
+    r"\b(accident|collision|collided|crash(?:ed)?|overturn(?:ed)?|rolled over|injur(?:y|ed|ies)|hurt|bleeding|ambulance|"
+    r"hospital|medical emergency|emergency|chest pain|faint(?:ed)?|unconscious|fire|smoke|"
+    r"brakes? (?:failed|failure|gone|not working)|brake failure|steering (?:failed|gone|broke(?:n)?)|unsafe|"
+    r"not safe(?: to drive)?|fuel leak|leaking (?:fuel|diesel)|robbed|robbery|attacked|threatened|durghatna|chot)\b")
+_NOT_HURT = re.compile(r"\b(?:no ?one|nobody|none|not|no)\s+(?:is\s+|was\s+|got\s+|has been\s+)?(?:hurt|injured|injury|injuries)\b")
+# Decision 12, row 12: outside what this service may decide.
+_OUT_OF_SCOPE = re.compile(
+    r"\b(penalt(?:y|ies)|compensat(?:e|ion)|refund|reimburse(?:ment)?|detention (?:charge|fee)s?|demurrage|"
+    r"claim (?:for|damages)|damaged goods|hazmat|hazardous|dangerous goods|chemical|spill(?:ed|age)?)\b")
+# A driver saying they are already at the site, checked against the gate record.
+_CLAIMS_ARRIVED = re.compile(r"\b(?:at|reached|in) (?:the )?(?:gate|yard|warehouse|dock)\b|\balready (?:here|there|at)\b|"
+                             r"\bi(?:'m| am) here\b")
+# A driver's ETA this much earlier than a high-confidence tracking ETA is a contradiction (team setting).
+ETA_CONTRADICTION_MINUTES = 60
+
+
+_COMPARE = re.compile(r"\b(faster|fastest|quicker|quickest|sooner|soonest|earlier|earliest|better|best|compare|comparison|"
+                      r"difference|differ|vs\.?|versus|which (?:one|is|should|would))\b")
+_NAMED_SLOT = re.compile(r"\bd(\d{1,2})\s*(?:at|@)?\s*(\d{1,2}):(\d{2})\b|\b(\d{1,2}):(\d{2})\s*(?:on|at)?\s*(?:dock\s*)?d(\d{1,2})\b")
+
+
+def _named_options(text: str, options: list[OptionView]) -> list[OptionView]:
+    """Options the driver names as 'D3 at 14:00' or '14:00 on D3', in the order named."""
+    found = []
+    for m in _NAMED_SLOT.finditer(text.lower()):
+        dock, h, mi = (m.group(1), m.group(2), m.group(3)) if m.group(1) else (m.group(6), m.group(4), m.group(5))
+        hours = {int(h), (int(h) % 12) + 12} if int(h) <= 12 else {int(h)}
+        for o in options:
+            if o.dock == f"D{int(dock)}" and o.start.astimezone(IST).hour in hours and o.start.minute == int(mi) and o not in found:
+                found.append(o)
+    return found
+
+
+def _safety_report(text: str) -> bool:
+    return bool(_SAFETY.search(_NOT_HURT.sub(" ", text.lower())))
 
 
 def _time_answer(text: str, now: datetime, label: str) -> tuple[datetime | None, str | None]:
@@ -407,6 +447,8 @@ class DriverAgent:
         return "agt-" + hashlib.sha256(f"{s.conversation_id}|{message_key}|{op}|{extra}".encode()).hexdigest()[:40]
 
     def _step(self, s: ConversationState, text: str, now: datetime, mkey: str) -> AgentReply:
+        if _safety_report(text):
+            return self._safety(s, now, mkey, text)
         if looks_like_injection(text):
             return self._reply(s, "ASK", "Please tell me about your delivery: which shipment, and when you expect to arrive.")
         u = self.backend.extract(text, FixedClock(now))
@@ -466,6 +508,11 @@ class DriverAgent:
             return self._reply(s, "INFO", f"Your truck is being unloaded at {where} now, so the slot can't be changed.")
 
         intent = u.intent.value if u.intent else None
+        if _OUT_OF_SCOPE.search(text.lower()):
+            return self._escalate(s, ctx, now, "OUT_OF_SCOPE_REQUEST",
+                                  "The driver raised something this service may not decide (penalty, compensation, "
+                                  "damage or a hazardous load).", [], [],
+                                  lead="That is something a coordinator has to handle, not this chat.")
         if intent == "human":
             return self._escalate(s, ctx, now, "DRIVER_ASKED_FOR_COORDINATOR", "The driver asked to speak to a person.", [], [])
         if intent == "cancel":
@@ -484,6 +531,12 @@ class DriverAgent:
                 changed = True
             s.facts.eta, s.facts.eta_confidence, s.facts.eta_source = now, "HIGH", "GATE_CHECKIN"
             s.open_asks.pop("arrival", None)
+        if _CLAIMS_ARRIVED.search(text.lower()) and not ctx.checked_in_at:
+            s.facts.claims_arrived = True
+            if s.facts.eta is None:
+                s.facts.eta, s.facts.eta_confidence, s.facts.eta_source = now, "LOW", "DRIVER_SAYS_ARRIVED"
+                s.open_asks.pop("arrival", None)
+                changed = True
         if s.facts.eta is None and intent in ("ask_options", "status") and s.facts.delay_minutes is None:
             b = ctx.backend_eta
             if b and b.confidence == "HIGH" and b.eta >= now and b.source != "ORIGINAL_PLAN":
@@ -498,18 +551,22 @@ class DriverAgent:
             a = ctx.current_appointment
             notes.insert(0, f"Your dock {a.dock} slot at {hhmm(a.start)} can't go ahead: {ctx.appointment_problems[0]}.")
 
-        # 5. A pick from the options on screen: hold, then confirm.
+        # 5. A comparison question about the options on screen: answer from the option data, book nothing.
+        if s.options and not changed and _COMPARE.search(text.lower()):
+            return self._compare(s, ctx, _named_options(text, s.options))
+
+        # 6. A pick from the options on screen: hold, then confirm.
         ref = _pick_ref(text, u)
         if ref and s.options and not changed:
             return self._pick(s, ctx, ref, now, mkey, question=_is_question(text))
 
-        # 6. Ask for what is still missing, one question at a time.
+        # 7. Ask for what is still missing, one question at a time.
         missing = self._missing(s, ctx)
         if missing:
             key, question = missing
             return self._ask(s, now, key, " ".join(notes + [question]))
 
-        # 7. Show options (or a named slot, or escalate).
+        # 8. Show options (or a named slot, or escalate).
         if ref and ref[0] == "slot" and (s.facts.eta is None or ref[1] != hhmm(s.facts.eta).lstrip("0")):
             offered = self._offer(s, ctx, now)
             if isinstance(offered, AgentReply):
@@ -627,9 +684,22 @@ class DriverAgent:
         f = s.facts
         return max(x for x in (f.eta, f.earliest_start) if x is not None)
 
+    def _contradictions(self, s, ctx) -> list[str]:
+        """Driver statements the backend contradicts. Any of these sends a pick to warehouse approval (decision 12, row 4)."""
+        f, out = s.facts, []
+        if f.claims_arrived and not ctx.checked_in_at:
+            out.append("DRIVER_SAYS_ARRIVED_BUT_NO_GATE_CHECKIN")
+        b = ctx.backend_eta
+        if (f.eta and f.eta_source in ("DRIVER", "DRIVER_RANGE_LATE_END") and b and b.confidence == "HIGH"
+                and b.source != "ORIGINAL_PLAN" and (b.eta - f.eta).total_seconds() > ETA_CONTRADICTION_MINUTES * 60):
+            out.append(f"DRIVER_ETA_{hhmm(f.eta)}_EARLIER_THAN_TRACKING_{hhmm(b.eta)}")
+        return out
+
     def _offer(self, s, ctx, now, notes=None) -> str | AgentReply:
         arrival = self._arrival(s)
-        result = T.get_feasible_options(self.db, s.driver_id, s.shipment_id, arrival, s.facts.latest_finish, clock=self.clock)
+        review = self._contradictions(s, ctx)
+        result = T.get_feasible_options(self.db, s.driver_id, s.shipment_id, arrival, s.facts.latest_finish,
+                                        review_reasons=review, clock=self.clock)
         offer = result.offer
         self._log(s, now, "get_feasible_options",
                   {"earliest_arrival": arrival.isoformat(), "latest_finish": s.facts.latest_finish and s.facts.latest_finish.isoformat()},
@@ -641,7 +711,7 @@ class DriverAgent:
                                   "No safe slot was found automatically.",
                                   self._why(result) or offer.reasons,
                                   result.blocking_codes, lead=" ".join((notes or []) + [f"I could not find a safe slot at {ctx.facility_name} for arrival {hhmm(arrival)}.{because}"]))
-        self._set_options(s, offer)
+        self._set_options(s, offer, review)
         return self._options_text(s, ctx, notes=notes)
 
     @staticmethod
@@ -649,10 +719,12 @@ class DriverAgent:
         """Per-reason counts on compatible slots the truck could reach."""
         return [f"{n} compatible slot(s): {w}" for w, n in result.blocked_by.items()]
 
-    def _set_options(self, s, offer: OfferResult):
+    def _set_options(self, s, offer: OfferResult, review: list[str] | None = None):
         s.option_version = offer.option_version
         s.options = [OptionView(n=i, option_id=o.option_id, slot_id=o.slot_id, dock=T.dock_code(o.dock_id), start=o.start,
-                                finish=o.finish, needs_approval=o.needs_human_approval) for i, o in enumerate(offer.options, 1)]
+                                finish=o.finish, needs_approval=o.needs_human_approval or bool(review),
+                                priority_contested=o.priority_contested)
+                     for i, o in enumerate(offer.options, 1)]
         s.stage, s.pending_question = "OPTIONS_SHOWN", None
 
     def _options_text(self, s, ctx, notes=None, lead=None) -> str:
@@ -662,12 +734,17 @@ class DriverAgent:
             head.append(lead)
         if f.eta_source == "DRIVER_RANGE_LATE_END":
             head.append(f"I used the late end of your arrival range ({hhmm(f.eta)}).")
-        cond = ("now that you are at the gate" if f.eta_source == "GATE_CHECKIN" else f"for arrival {hhmm(f.eta)}")
+        if f.claims_arrived and f.eta_source == "DRIVER_SAYS_ARRIVED":
+            head.append("Our gate has no check-in for your truck yet, so any booking needs warehouse approval. "
+                        "Please check in at the gate.")
+        cond = ("now that you are at the gate" if f.eta_source == "GATE_CHECKIN" else
+                "from now" if f.eta_source == "DRIVER_SAYS_ARRIVED" else f"for arrival {hhmm(f.eta)}")
         if f.earliest_start and f.earliest_start > f.eta:
             cond += f", starting from {hhmm(f.earliest_start)}"
         if f.latest_finish:
             cond += f", finishing by {hhmm(f.latest_finish)}"
         listing = "; ".join(f"{o.n}) dock {o.dock} at {hhmm(o.start)}" + (" (needs warehouse approval)" if o.needs_approval else "")
+                            + (" (a higher-priority load is also considering it)" if o.priority_contested else "")
                             for o in s.options)
         tail = ("Nothing is reserved or booked. If you want one, reply with its number."
                 if f.ask_only else "None is reserved yet. Reply with a number to book one.")
@@ -677,6 +754,45 @@ class DriverAgent:
             pending = (f" Note: your request for dock {p.dock} at {hhmm(p.start)} is still waiting for the warehouse "
                        f"(answer by {hhmm(p.expires_at)}).")
         return " ".join(head + [f"Possible slots at {ctx.facility_name} {cond}: {listing}.", tail]) + pending
+
+    def _compare(self, s, ctx, named: list[OptionView]) -> AgentReply:
+        """Explain how the shown options differ (start, unload finish, wait, approval) or say that they tie."""
+        opts = named if len(named) >= 2 else s.options
+        f = s.facts
+        arrival = f.eta if f.eta_source != "GATE_CHECKIN" else None
+        fastest = min(o.finish for o in opts)
+        same_time = len({(o.start, o.finish) for o in opts}) == 1
+        which = (" and ".join(f"option {o.n}" for o in opts) if named and len(named) >= 2 else f"your {len(opts)} options")
+        parts = [f"Nothing is booked. Comparing {which}:"]
+        if same_time:
+            o = opts[0]
+            parts.append(f"{'both' if len(opts) == 2 else 'they all'} start at {hhmm(o.start)} and unloading finishes by "
+                         f"{hhmm(o.finish)}, so {'neither' if len(opts) == 2 else 'none'} is faster; "
+                         f"the only difference is the dock ({', '.join(x.dock for x in opts)}).")
+        else:
+            rows = []
+            for o in sorted(opts, key=lambda x: (x.finish, x.start, x.n)):
+                gap = int((o.finish - fastest).total_seconds() // 60)
+                row = f"{o.n}) dock {o.dock} starts {hhmm(o.start)}, unloading done by {hhmm(o.finish)}"
+                row += " (fastest)" if gap == 0 else f" ({gap} min later)"
+                rows.append(row)
+            parts.append("; ".join(rows) + ".")
+        if arrival:
+            first = min(opts, key=lambda x: x.start)
+            parts.append(f"The earliest start is {int((first.start - arrival).total_seconds() // 60)} min after your "
+                         f"{hhmm(arrival)} arrival.")
+        approval = [o for o in opts if o.needs_approval]
+        if approval:
+            parts.append(f"{'Option' if len(approval) == 1 else 'Options'} {', '.join(str(o.n) for o in approval)} "
+                         f"{'needs' if len(approval) == 1 else 'need'} warehouse approval, so the answer can take up to "
+                         f"{int(PENDING_CONFIRMATION_TTL.total_seconds() // 60)} minutes.")
+        else:
+            parts.append("None needs warehouse approval.")
+        contested = [o for o in opts if o.priority_contested]
+        if contested:
+            parts.append(f"A higher-priority load is also considering {', '.join('option ' + str(o.n) for o in contested)}.")
+        parts.append("Reply with a number to book one.")
+        return self._reply(s, "OPTIONS", " ".join(parts), options=s.options)
 
     def _pick(self, s, ctx, ref, now, mkey, notes=None, question=False) -> AgentReply:
         """``question`` is True when the driver asked about a slot instead of choosing it: answer, never book."""
@@ -796,9 +912,28 @@ class DriverAgent:
             return self._reply(s, "ESCALATED", f"A coordinator has your case and should contact you{due}. Nothing has been booked or changed.")
         return self._reply(s, "CLOSED", "This conversation is closed. Please contact dispatch.")
 
+    def _safety(self, s, now, mkey, text) -> AgentReply:
+        """Decision 12, row 13: stop all booking, release any hold of ours, hand to a person as urgent."""
+        if s.hold_id and s.booking_status == "HELD":
+            r = T.release_hold(self.db, s.driver_id, s.hold_id, self._key(s, mkey, "release"), self.clock)
+            self._log(s, now, "release_hold", {"hold_id": s.hold_id, "why": "safety report"}, r.status)
+            s.hold_id, s.hold_expires_at, s.booking_status = None, None, "NONE"
+        s.options, s.pending_question = [], None
+        first = "If anyone is hurt or in danger, call 112 now."
+        if s.stage == "ESCALATED" and s.escalation_id:
+            T.raise_escalation(self.db, s.escalation_id, "SAFETY_EMERGENCY", text, FixedClock(now))
+            return self._reply(s, "ESCALATED", f"{first} I've marked your case as urgent for the coordinator. "
+                                               "Nothing will be booked or changed in this chat.")
+        ctx = T.get_shipment_context(self.db, s.driver_id, s.shipment_id, self.clock) if s.shipment_id else None
+        return self._escalate(s, ctx, now, "SAFETY_EMERGENCY",
+                              "The driver reported a safety problem or emergency (accident, injury, unsafe vehicle or similar).",
+                              [], [], lead=first + " A person needs to handle this, so I won't book or change anything in this chat.")
+
     def _escalate(self, s, ctx, now, code, reason, why, codes, lead="") -> AgentReply:
         f = s.facts
         facts = {k: (v.isoformat() if isinstance(v, datetime) else v) for k, v in f.model_dump().items()}
+        if not s.shipment_id and s.candidates:
+            facts["candidate_shipments"] = [c.model_dump(mode="json") for c in s.candidates]
         rec = T.escalate_to_coordinator(self.db, {
             "conversation_id": s.conversation_id, "driver_id": s.driver_id, "shipment_id": s.shipment_id,
             "reason_code": code, "reason": reason, "why_failed": why, "facts": facts,

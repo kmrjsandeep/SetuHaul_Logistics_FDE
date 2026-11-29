@@ -80,6 +80,7 @@ class Runner:
         self.caught_at_pick = 0
         self.offers: dict[str, dict] = {}       # option_id -> evidence for every distinct option ever shown
         self.thread_sets: dict[str, list] = defaultdict(list)
+        self.shown_log: list[tuple] = []        # (time shown, driver, options) for the cross-driver priority audit
         self.seen_messages: set[tuple] = set()
         self.commits: list[dict] = []           # every committed selection and its recheck evidence
         self.chat_span: dict[str, list] = {}
@@ -169,6 +170,7 @@ class Runner:
     def _record_shown(self, thread, driver, options):
         """Every option on a screen is tracked; whether it was feasible at the moment it was shown is checked at once."""
         self.thread_sets[thread].append(options)
+        self.shown_log.append((self.clock.now(), driver, options))
         for o in options:
             if o["option_id"] in self.offers:
                 continue
@@ -255,17 +257,21 @@ def s2(R):
     r = R.say(d, t, "09:33", "Anything later, after 2 pm?", expect="OPTIONS")
     first = r["options"]
     r2 = R.say(d, t, "09:34", "Which is faster?", expect="OPTIONS")
-    R.write("**Comparison of the later options (computed by this script from the option data, because the service only re-lists options "
-            "and does not compare them itself, see Known gaps):**", "",
-            "| # | Dock | Starts | Unload ends | Minutes after the 11:10 arrival | Needs warehouse approval |", "|---|---|---|---|---:|---|",
-            *[f"| {o['n']} | {o['dock']} | {hm(o['start'])} | {hm(o['finish'])} | {int((datetime.fromisoformat(o['start']) - datetime.fromisoformat(DAY + 'T11:10:00+05:30')).total_seconds() // 60)} | {'yes' if o['needs_approval'] else 'no'} |" for o in first])
+    assert r2["text"].startswith("Nothing is booked. Comparing"), r2["text"]
+    same = len({(o["start"], o["finish"]) for o in first}) == 1
+    assert ("none is faster" in r2["text"] or "neither is faster" in r2["text"]) == same and ("(fastest)" in r2["text"]) == (not same), r2["text"]
+    R.write("**What this shows (comparison):** the service answered the question itself from the option data it had just checked: "
+            + ("all the later options start and finish at the same time, so it said none is faster and that only the dock differs, "
+               if same else "it named the fastest option and how much later each other one finishes, ")
+            + "how long after the driver's arrival the earliest one starts, and whether any needs warehouse approval. Nothing was held or booked.")
     pick = next(o for o in first if o["dock"] == "D3")
     pick_at = hm(pick["start"]).lstrip("0")
     other = next(o for o in first if o["dock"] != "D3" and hm(o["start"]) == hm(pick["start"]))
     q = R.say(d, t, "09:35", f"Is D3 at {pick_at} better than {other['dock']} at {pick_at}?", expect="OPTIONS")
     assert "Nothing is booked" in q["text"] or "Nothing is reserved" in q["text"], q["text"]
     assert not R.open_appointments("SHP1012") and R.q("SELECT count(*) FROM slot_holds")[0][0] == 0, "a question must not hold or book"
-    R.write("**What this shows (question about named slots):** the driver named two slots in a question. The service answered and booked nothing "
+    assert "Comparing option" in q["text"], q["text"]
+    R.write("**What this shows (question about named slots):** the driver named two slots in a question. The service compared exactly those two and booked nothing "
             "(checked in the database: no hold, no appointment). Only an explicit choice books.")
     r = R.say(d, t, "09:35", str(pick["n"]), expect="CONFIRMED")
     R.count_refusal(r)
@@ -302,27 +308,31 @@ def s3(R):
 
 def s4(R):
     R.begin("04", "Scenario 4: two drivers compete for the same capacity",
-            "DRV001 (LOW priority) and DRV009 (CRITICAL priority) are shown the same 13:00 slot on dock D1. Showing options reserves nothing, so "
-            "both can see it. Policy: priority decides the order options are offered, but nobody is bumped, and whoever confirms first wins. "
-            "DRV001 happens to confirm first.")
-    R.say("DRV001", "THR011", "09:51", "What slots are possible after 1 PM if I reach around 12:45?", message_id="wa-9011", intent="rebook", expect="ASK")
-    a = R.say("DRV001", "THR011", "09:51", "12:45 pm", expect="OPTIONS")
-    b = R.say("DRV009", "THR-SHP1009", "09:52", "Late. ORD-260804-009 reaching 12:30 pm, which slots are possible?", expect="OPTIONS")
-    shared = {o["slot_id"] for o in a["options"]} & {o["slot_id"] for o in b["options"]}
-    assert shared, "scenario needs a shared slot"
-    na = next(o["n"] for o in a["options"] if o["slot_id"] in shared)
-    nb = next(o["n"] for o in b["options"] if o["slot_id"] in shared)
-    assert (na, nb) == (1, 1), (na, nb)
-    R.say("DRV001", "THR011", "09:53", str(na), expect="CONFIRMED")
-    lost = R.say("DRV009", "THR-SHP1009", "09:53", str(nb), expect="OPTIONS")
+            "DRV009 (CRITICAL priority) and DRV001 (LOW priority) both want an early-afternoon dock at Jaipur. Policy (decision 7, Sandeep: "
+            "reorder only): while a higher-priority load is weighing a slot, a lower-priority driver still sees it, but after the free slots and "
+            "marked. Showing options reserves nothing, nobody is bumped, and whoever confirms first wins.")
+    b = R.say("DRV009", "THR-SHP1009", "09:51", "Late. ORD-260804-009 reaching 12:30 pm, which slots are possible?", expect="OPTIONS")
+    assert not any(o["priority_contested"] for o in b["options"]), "nothing outranks a CRITICAL load"
+    R.say("DRV001", "THR011", "09:52", "What slots are possible after 1 PM if I reach around 12:45?", message_id="wa-9011", intent="rebook", expect="ASK")
+    a = R.say("DRV001", "THR011", "09:52", "12:45 pm", expect="OPTIONS")
+    marks = [o["priority_contested"] for o in a["options"]]
+    assert any(marks) and marks == sorted(marks), marks
+    weighed = {o["slot_id"] for o in b["options"]}
+    target = next(o for o in a["options"] if o["priority_contested"] and o["slot_id"] == b["options"][0]["slot_id"])
+    R.write(f"**What this shows (priority order):** the LOW-priority driver's free slots come first; the slots the CRITICAL load is weighing "
+            f"({sum(o['slot_id'] in weighed for o in a['options'])} of the ones shown, including dock {target['dock']} at {hm(target['start'])}) "
+            "are still offered, last and marked. Nothing is reserved for either driver.")
+    R.say("DRV001", "THR011", "09:53", f"I'll take {target['dock']} at {hm(target['start'])}", expect="CONFIRMED")
+    lost = R.say("DRV009", "THR-SHP1009", "09:53", "1", expect="OPTIONS")
     R.count_refusal(lost)
     assert "no longer available" in lost["text"] and "Nothing was booked for you" in lost["text"]
-    won = R.say("DRV009", "THR-SHP1009", "09:54", "1", expect=("PENDING_CONFIRMATION", "CONFIRMED"))
-    R.write("**What this shows:** one winner, one told plainly (\"no longer available ... Nothing was booked for you\") and re-offered fresh "
-            "options without the taken slot. The CRITICAL driver's re-booked slot needs warehouse approval because CRITICAL loads always do. "
-            "Priority did not let a later confirmation take a slot that was already confirmed.")
-    n = R.q("""SELECT count(*) FROM appointments WHERE slot_id='SLOT-JAI-006' AND appointment_status IN
-        ('PENDING_CONFIRMATION','CONFIRMED','IN_PROGRESS')""")[0][0]
+    R.say("DRV009", "THR-SHP1009", "09:54", "1", expect=("PENDING_CONFIRMATION", "CONFIRMED"))
+    R.write("**What this shows:** priority changed the order of the LOW driver's list, not the rule that the first confirmation wins: the LOW "
+            "driver took a marked slot by name before the CRITICAL driver confirmed, so it was booked. The CRITICAL driver was told plainly "
+            "(\"no longer available ... Nothing was booked for you\") and re-offered fresh options; its pick needs warehouse approval because "
+            "CRITICAL loads always do. No confirmed slot was taken from anyone.")
+    n = R.q("""SELECT count(*) FROM appointments WHERE slot_id=? AND appointment_status IN
+        ('PENDING_CONFIRMATION','CONFIRMED','IN_PROGRESS')""", (target["slot_id"],))[0][0]
     assert n == 1, "exactly one appointment must hold the contested slot"
 
 
@@ -339,13 +349,15 @@ def s5(R):
             "usable: a truck (SHP1002) is still unloading at D2 and nothing there is promised until it leaves. The service said so and "
             "offered other docks instead of selling the freed slot.")
     row = R.q("SELECT appointment_id, slot_id FROM appointments WHERE shipment_id='SHP1017' AND appointment_status='CONFIRMED'")[0]
-    R.event("09:57", f"The customer cancels the receipt for shipment SHP1017 (driver DRV001's booking from scenario 4: dock D1 at 13:00), the same way APT1008 was cancelled. A coordinator records it.")
+    was = R.q("SELECT dock_id, slot_start_ts FROM appointment_slots WHERE slot_id=?", (row[1],))[0]
+    was_txt = f"dock {was[0].rsplit('-', 1)[-1]} at {hm(was[1])}"
+    R.event("09:57", f"The customer cancels the receipt for shipment SHP1017 (driver DRV001's booking from scenario 4: {was_txt}), the same way APT1008 was cancelled. A coordinator records it.")
     res = booking.cancel(R.db, row[0], DESK, "run-cancel-shp1017", "Customer cancelled receipt", clock=R.clock)
     assert res.status == "CANCELLED", res
     r = R.say(d, t, "09:57", "Anything after 1 pm?", expect="OPTIONS")
     assert r["options"][0]["slot_id"] == row[1], "the freed slot must be offered"
     pick = r["options"][0]
-    R.write(f"**What this shows (cancellation frees capacity):** the 13:00 slot on D1 that was taken a minute ago is offered again as option 1, because the cancellation released it.")
+    R.write(f"**What this shows (cancellation frees capacity):** {was_txt}, taken a few minutes ago, is offered again as option 1, because the cancellation released it.")
     R.event("09:58", f"Dock {pick['dock']} breaks down (door jammed) from 09:30 with no end time, after the options above were shown. It is written into the dock status records.")
     R.db.execute("INSERT INTO dock_status_events VALUES ('DEVT-RUN1',?,'BREAKDOWN','2026-08-04T09:30:00+05:30',NULL,'Door jammed','2026-08-04T09:58:00+05:30')", ("DOCK-JAI-" + pick["dock"],))
     r = R.say(d, t, "09:58", "1", expect="OPTIONS")
@@ -465,6 +477,73 @@ def s8(R):
 
 # =========================================================================================== output
 
+def simulate_arrivals(R, cases):
+    """Simulate gate-in and dock-in for every rescheduled truck still confirmed at the end, and record them as check-in events.
+
+    Assumptions (stated in metrics.md): a truck reaches the gate at the arrival time it gave (or its recorded gate time); it docks at the
+    later of its gate time, its booked start, and the moment the truck before it on the same dock finishes; unloading takes the
+    shipment's expected unload minutes. Trucks earlier on the same dock are simulated the same way, from their own records."""
+    rows = []
+    for c in cases:
+        if not c.appointment_id:
+            continue
+        st = R.q("SELECT appointment_status, shipment_id, slot_id FROM appointments WHERE appointment_id=?", (c.appointment_id,))[0]
+        gate_known = R.q("SELECT 1 FROM facility_checkins WHERE shipment_id=? AND gate_in_ts IS NOT NULL", (st[1],))
+        if st[0] != "CONFIRMED" or not (c.arrival or gate_known):
+            continue
+        rows.append((c, st[1], st[2]))
+    finish_cache = {}
+
+    def unload_end(appointment_id):
+        """When the dock is free again after this appointment (recorded unload end, else simulated)."""
+        if appointment_id in finish_cache:
+            return finish_cache[appointment_id]
+        a = R.q("""SELECT a.shipment_id, sl.dock_id, sl.slot_start_ts, s.expected_unload_min FROM appointments a
+            JOIN appointment_slots sl ON sl.slot_id=a.slot_id JOIN shipments s ON s.shipment_id=a.shipment_id
+            WHERE a.appointment_id=?""", (appointment_id,))[0]
+        chk = R.q("SELECT gate_in_ts, unload_start_ts, unload_end_ts FROM facility_checkins WHERE shipment_id=?", (a[0],))
+        if chk and chk[0][2]:
+            end = datetime.fromisoformat(chk[0][2])
+        else:
+            start = datetime.fromisoformat(chk[0][1]) if chk and chk[0][1] else datetime.fromisoformat(a[2])
+            end = start + timedelta(minutes=a[3])
+        finish_cache[appointment_id] = end
+        return end
+
+    out = []
+    for c, shipment, slot in sorted(rows, key=lambda r: r[0].booked_start):
+        dock, start = R.q("SELECT dock_id, slot_start_ts FROM appointment_slots WHERE slot_id=?", (slot,))[0]
+        start = datetime.fromisoformat(start)
+        chk = R.q("SELECT checkin_id, gate_in_ts FROM facility_checkins WHERE shipment_id=?", (shipment,))
+        gate = datetime.fromisoformat(chk[0][1]) if chk and chk[0][1] else datetime.fromisoformat(f"{DAY}T{c.arrival}:00+05:30")
+        before = [r[0] for r in R.q("""SELECT a.appointment_id FROM appointments a JOIN appointment_slots sl ON sl.slot_id=a.slot_id
+            WHERE sl.dock_id=? AND sl.slot_start_ts<? AND a.appointment_status IN ('CONFIRMED','IN_PROGRESS','COMPLETED')
+            AND a.appointment_id<>?""", (dock, start.isoformat(), c.appointment_id))]
+        free = max([unload_end(x) for x in before], default=start)
+        dock_in = max(gate, start, free)
+        minutes = R.q("SELECT expected_unload_min FROM shipments WHERE shipment_id=?", (shipment,))[0][0]
+        end = dock_in + timedelta(minutes=minutes)
+        finish_cache[c.appointment_id] = end
+        values = (gate.isoformat(), gate.isoformat(), dock_in.isoformat(), dock_in.isoformat(), end.isoformat(), dock,
+                  "SIMULATED by the scenario run (gate-in and dock-in)", end.isoformat())
+        if chk:
+            R.db.execute("""UPDATE facility_checkins SET gate_in_ts=?, yard_queue_enter_ts=coalesce(yard_queue_enter_ts, ?), dock_in_ts=?,
+                unload_start_ts=?, unload_end_ts=?, actual_dock_id=?, notes=?, updated_at=?, queue_state='COMPLETED' WHERE shipment_id=?""",
+                         (*values, shipment))
+        else:
+            fac = R.q("SELECT destination_facility_id FROM shipments WHERE shipment_id=?", (shipment,))[0][0]
+            R.db.execute("""INSERT INTO facility_checkins(checkin_id, shipment_id, facility_id, gate_in_ts, yard_queue_enter_ts, dock_in_ts,
+                unload_start_ts, unload_end_ts, actual_dock_id, notes, updated_at, queue_state) VALUES (?,?,?,?,?,?,?,?,?,?,?,'COMPLETED')""",
+                         ("SIM-" + shipment, shipment, fac, *values))
+        # Read the wait back from the recorded events, not from the variables above.
+        g, d = R.q("SELECT gate_in_ts, dock_in_ts FROM facility_checkins WHERE shipment_id=?", (shipment,))[0]
+        wait = int((datetime.fromisoformat(d) - datetime.fromisoformat(g)).total_seconds() // 60)
+        out.append({"driver": c.driver, "shipment": shipment, "dock": dock.rsplit("-", 1)[-1], "gate": hm(g), "booked": hm(start.isoformat()),
+                    "free": hm(free.isoformat()), "dock_in": hm(d), "wait": wait,
+                    "gate_source": "gate record" if chk and chk[0][1] else "arrival the driver gave"})
+    return out
+
+
 def minutes_between(a, b):
     return int((datetime.strptime(b, "%H:%M") - datetime.strptime(a, "%H:%M")).total_seconds() // 60)
 
@@ -497,21 +576,20 @@ def metrics_md(R, util_before, util_after, inv, audit, elapsed_wall):
     bad_shown = [o for o in offers if not o["shown_ok"]]
     ever_bad = [o for o in rechecked if any(not ok for _, ok, _ in o["checks"])]
     committed_ok = sum(1 for k in R.commits if k["feasible_before"] is True)
-    # planned waiting: only appointments still CONFIRMED at the end, with an arrival time the driver or gate gave
-    waits, excluded = [], []
+    # simulated waiting covers only appointments still CONFIRMED at the end with a stated arrival or a gate record
+    excluded = []
     for c in cases:
         label, status = cls[id(c)]
         if not c.appointment_id:
             continue
         if status != "CONFIRMED":
             excluded.append(f"{c.driver} ({label})")
-        elif not c.arrival:
-            excluded.append(f"{c.driver} (booked, but no arrival time was stated in the conversation)")
-        else:
-            waits.append((c, minutes_between(c.arrival, hm(c.booked_start))))
-    wait_row = ("not available: no gate-in or dock-in time was recorded for any rescheduled truck (see below). "
-                + (f"For orientation only, the planned wait (arrival to booked start) was {sum(w for _, w in waits) / len(waits):.0f} min on average, "
-                   f"longest {max(w for _, w in waits)} min, over {len(waits)} booked trucks." if waits else "No planned wait can be computed."))
+        elif not any(x["driver"] == c.driver for x in R.sim_waits):
+            excluded.append(f"{c.driver} (booked, but no arrival time was stated and no gate record exists)")
+    sim = R.sim_waits
+    wait_row = ((f"**simulated**: {sum(x['wait'] for x in sim) / len(sim):.0f} min on average from gate-in to dock-in, longest "
+                 f"{max(x['wait'] for x in sim)} min, over {len(sim)} rescheduled trucks still confirmed at the end (gate-in and dock-in events "
+                 "recorded by the run, see below)") if sim else "no rescheduled truck was still confirmed at the end, so nothing was simulated")
     L = ["# Scenario run metrics", "",
          "Reproduce with `.venv/bin/python scripts/run_scenarios.py`. It resets the runtime database, plays the eight scenarios through the API "
          "at a controlled clock (4 August 2026, Asia/Kolkata, drivers' messages from 09:29 to 16:34) and rewrites every file in this folder. "
@@ -584,11 +662,13 @@ def metrics_md(R, util_before, util_after, inv, audit, elapsed_wall):
           "- **Escalations handled correctly.** Every hand-off record is checked for 13 required parts (driver, shipment, facts, ETA, ETA confidence, what was tried, "
           "why it failed, suggested next actions, response deadline, who to call, booking changes made, driver messages, created time), none empty. "
           "The reefer record must also list the failed OM004 email.",
-          "- **Driver waiting.** The requested measure is gate-in to dock-in. The script does not simulate trucks arriving at the gate or docking, "
-          "and the data holds no such events for the trucks that were rescheduled, so the measure is reported as not available rather than estimated. "
-          "The planned wait (booked start minus the arrival the driver gave) is shown only for orientation; it is not a wait. "
-          "It covers only appointments still confirmed at the end, so excluded: " + ("; ".join(excluded) if excluded else "none") + ". "
-          "Planned waits: " + (", ".join(f"{c.driver} {w} min" for c, w in waits) or "none") + ".",
+          "- **Driver waiting (simulated).** The measure is gate-in to dock-in. The snapshot has no such events for rescheduled trucks, so after the "
+          "conversations the run simulates them and writes them into the check-in records (notes: SIMULATED): each truck reaches the gate at the arrival "
+          "it gave (or its recorded gate time) and docks at the later of that time, its booked start, and the moment the truck before it on the same dock "
+          "finishes (recorded unload end, else start plus expected unload minutes). The wait is then read back from the recorded events. "
+          "Only appointments still confirmed at the end are included; excluded: " + ("; ".join(excluded) if excluded else "none") + ".", "",
+          "| Driver | Shipment | Dock | Gate-in | Booked start | Dock free from | Dock-in | Wait (min) | Gate-in source |", "|---|---|---|---|---|---|---|---:|---|",
+          *[f"| {x['driver']} | {x['shipment']} | {x['dock']} | {x['gate']} | {x['booked']} | {x['free']} | {x['dock_in']} | {x['wait']} | {x['gate_source']} |" for x in R.sim_waits], "",
           "- **Warehouse slot utilisation.** Jaipur slots starting between 09:29 and 21:00 on 4 August in the slot availability view. In use = slots occupied by a pending, "
           "confirmed or in-progress appointment; usable = in use + still available. Slots blocked for maintenance or breakdown are excluded. Before = the supplied "
           f"snapshot ({util_before[2]} blocked); after = end of the run ({util_after[2]} blocked). Live holds expire in 5 minutes and none is open at the end.",
@@ -602,10 +682,8 @@ def metrics_md(R, util_before, util_after, inv, audit, elapsed_wall):
     L += [f"- {x}" for x in audit["limits"]]
     L += ["", "## Integrity checks at the end of the run", "", "```", json.dumps(inv, indent=2), "```", "",
           "## Known gaps found while running (also in the worklog)", "",
-          "1. **The service does not compare options.** Asked \"Which is faster?\" or \"compare these\", it re-lists the options and says nothing is booked. "
-          "Scenario 2 shows a comparison table that the script computed.",
-          "2. **The scheduling tool is not connected to the chat agent.** Scenario 7 feeds it a snapshot and events directly.",
-          "3. **Gate-in to dock-in waiting is not measured** (see above).",
+          "1. **The scheduling tool is not connected to the chat agent.** Scenario 7 feeds it a snapshot and events directly.",
+          "2. **Driver waiting is simulated, not observed.** The gate-in and dock-in events come from the stated simulation rules above, not from real trucks.",
           "", f"Whole run: {elapsed_wall:.1f} s of real time."]
     return "\n".join(L) + "\n"
 
@@ -643,19 +721,54 @@ def priority_audit(R, base_event_rowid, base_slots):
             if slot in active and active[slot] != ship:
                 b_bad.append(e["rowid"])
             active[slot] = ship
-    # C. every displayed set is ordered earliest start first (priority never lets a later slot jump ahead of an earlier one inside one driver's list)
-    c_bad = sum(1 for sets in R.thread_sets.values() for st in sets if [o["start"] for o in st] != sorted(o["start"] for o in st))
+    # C. inside each displayed set: free slots first, then slots marked as weighed by a higher-priority load; each group earliest first
+    def ordered(st):
+        marks = [bool(o.get("priority_contested")) for o in st]
+        groups = [[o["start"] for o in st if bool(o.get("priority_contested")) == g] for g in (False, True)]
+        return marks == sorted(marks) and all(g == sorted(g) for g in groups)
+    c_bad = sum(1 for sets in R.thread_sets.values() for st in sets if not ordered(st))
+    # E. cross-driver priority order, recomputed from the database independently of the service: at the moment each set was shown,
+    # which slots were in a higher-priority shipment's latest, still-undecided option set from the last 10 minutes?
+    rank = {"CRITICAL": 0, "HIGH": 1, "NORMAL": 2, "LOW": 3}
+    pri = {r[0]: r[1] for r in R.q("SELECT shipment_id, priority_code FROM shipments")}
+    fac = {r[0]: r[1] for r in R.q("SELECT shipment_id, destination_facility_id FROM shipments")}
+    versions = R.q("SELECT shipment_id, option_version, created_at FROM option_set_versions")
+    e_bad, e_marked, e_sets = 0, 0, 0
+    for at, driver, st in R.shown_log:
+        if not st:
+            continue
+        me = R.q("SELECT shipment_id, slot_ids_json FROM booking_options WHERE option_id=?", (st[0]["option_id"],))[0][0]
+        weighed = set()
+        for other in {v[0] for v in versions if v[0] != me and fac[v[0]] == fac[me] and rank.get(pri[v[0]], 4) < rank.get(pri[me], 4)}:
+            known = [v for v in versions if v[0] == other and datetime.fromisoformat(v[2]) <= at]
+            if not known:
+                continue
+            ver, created = max((v[1], datetime.fromisoformat(v[2])) for v in known)
+            if at - created > timedelta(minutes=10):
+                continue
+            acted = [datetime.fromisoformat(t[0]) for t in R.q("SELECT created_at FROM slot_holds WHERE shipment_id=? UNION ALL "
+                                                                 "SELECT updated_at FROM appointments WHERE shipment_id=?", (other, other)) if t[0]]
+            if any(created <= t <= at for t in acted):
+                continue
+            for (ids,) in R.q("SELECT slot_ids_json FROM booking_options WHERE shipment_id=? AND option_version=?", (other, ver)):
+                weighed |= set(json.loads(ids))
+        e_sets += 1
+        for o in st:
+            ids = set(json.loads(R.q("SELECT slot_ids_json FROM booking_options WHERE option_id=?", (o["option_id"],))[0][0]))
+            expected = bool(ids & weighed)
+            e_marked += expected
+            e_bad += expected != bool(o.get("priority_contested"))
     # D. the scheduling tool's own priority metric in every step of scenario 7
     d_bad = sum(m.priority_violations for _, m in getattr(R, "_s7", {}).values())
     rows = [("Authority over protected bookings", f"all {len(events)} audit events written during the run: only the owning driver or a coordinator ends a confirmed, held or pending state; the clock only expires holds and pending requests; nothing in progress changes", len(a_bad)),
             ("First confirmation wins", f"holds replayed per slot in audit order over {len({e['slot_id'] for e in events})} slots touched: nobody holds a slot another truck holds", len(b_bad)),
-            ("Offer order inside a set", f"{sum(len(v) for v in R.thread_sets.values())} displayed option sets: earliest start first", c_bad),
+            ("Offer order inside a set", f"{sum(len(v) for v in R.thread_sets.values())} displayed option sets: free slots first, then slots a higher-priority load is weighing; earliest first within each", c_bad),
+            ("Priority order across drivers", f"{e_sets} displayed sets recomputed from the database: every slot a higher-priority shipment was weighing at that moment (its latest undecided set, last 10 minutes) is marked and listed last, and no other slot is ({e_marked} such slots shown)", e_bad),
             ("Scheduling tool", f"{len(getattr(R, '_s7', {}))} proposals in scenario 7: the tool's own priority metric", d_bad)]
-    limits = ["Priority ordering across different drivers is not audited. The service ranks several shipments by priority in `setuhaul/capacity/__init__.py`; "
-              "this run never asks the service to rank two drivers' offers against each other (each chat shows one driver's own options), so that ordering is covered only by the unit tests, not by this audit.",
+    limits = ["Priority orders offers; it never allocates. Whether a higher-priority load ended up with a better slot depends on who confirms first, by design (Scenario 4).",
               "Offers that were never shown to a driver are not audited: the check covers displayed sets and audit events, not every option the service could have generated.",
               "Early arrival: the check does not test that an early truck gained nothing; it only shows no allocation was taken from another truck's confirmed, held or in-progress slot."]
-    return {"rows": rows, "limits": limits, "violations": len(a_bad) + len(b_bad) + c_bad + d_bad}
+    return {"rows": rows, "limits": limits, "violations": len(a_bad) + len(b_bad) + c_bad + d_bad + e_bad}
 
 
 def main():
@@ -695,6 +808,7 @@ def main():
         util_after = utilisation(db)
         assert inv == {"overlapping_dock_pairs": 0, "duplicate_current_shipments": 0, "new_occupancy_without_event": 0}, inv
         assert R.audit["violations"] == 0, R.audit
+        R.sim_waits = simulate_arrivals(R, [c for c in R.cases.values() if c.scenario != "07"])
         for k, lines in R.doc.items():
             (OUT / f"{k}_{SLUG[k]}.md").write_text("\n".join(lines).rstrip() + "\n")
         (OUT / "metrics.md").write_text(metrics_md(R, util_before, util_after, inv, R.audit, time.perf_counter() - started))

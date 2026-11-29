@@ -47,8 +47,9 @@ def test_crossed_picks_on_two_slots(tmp_path):
     path = _setup(tmp_path)
     db = connect(path)
     baseline(db)
-    first = _options(db, 'SHP1006', 'DRV006')
+    # NORMAL first, then HIGH: priority never reorders a higher load's offer, so both see both slots.
     second = _options(db, 'SHP1007', 'DRV007')
+    first = _options(db, 'SHP1006', 'DRV006')
     def option(options, slot):
         return next(o.option_id for o in options if o.slot_id == slot)
     ctx = mp.get_context('spawn')
