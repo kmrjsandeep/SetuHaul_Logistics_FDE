@@ -104,8 +104,13 @@ def merge(local: Understanding, remote: Understanding, now: datetime) -> Underst
     """Rules first; the model only fills gaps, with checked values and capped confidence."""
     out = local.model_copy(deep=True)
     used, rejected = [], []
+    # Never let the model settle an AM/PM question the rules are asking: the driver must answer it.
+    ampm_open = any("am or pm" in q.lower() for q in local.questions)
     for name in FIELDS:
         theirs = getattr(remote, name)
+        if theirs is not None and name in TIME_FIELDS and ampm_open:
+            rejected.append(name)
+            continue
         if theirs is not None and getattr(out, name) is None and not _valid(name, theirs, now):
             rejected.append(name)
         if getattr(out, name) is None and theirs is not None and _valid(name, theirs, now):

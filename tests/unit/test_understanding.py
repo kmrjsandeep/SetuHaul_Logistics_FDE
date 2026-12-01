@@ -240,3 +240,10 @@ def test_gemini_without_key_stays_local(monkeypatch):
     with patch('httpx.post') as call:
         assert get_backend().extract('traffic jam', clock).cause.value == 'traffic'
     call.assert_not_called()
+
+
+def test_gemini_never_answers_an_open_am_pm_question(monkeypatch):
+    import json as _json
+    with _gemini(monkeypatch, _json.dumps({'eta': {'value': '2026-08-04T12:45:00+05:30', 'confidence': 'MEDIUM'}})):
+        result = get_backend().extract('ETA 12:45', clock)
+    assert result.eta is None and any('AM or PM' in q for q in result.questions)
