@@ -198,7 +198,7 @@ def test_gemini_fills_only_what_rules_missed(monkeypatch):
     body = _json.dumps({'eta': {'value': '2026-08-04T12:45:00+05:30', 'confidence': 'HIGH'},
                         'cause': {'value': 'rain', 'confidence': 'HIGH'}})
     with _gemini(monkeypatch, body) as call:
-        result = get_backend().extract('Ramesh here, traffic jam, reaching around 12:45', clock)
+        result = get_backend().extract('Ramesh here, traffic jam, there by quarter to one in the afternoon', clock)
     assert result.cause.value == 'traffic'                      # rules win
     assert result.eta.value == '2026-08-04T12:45:00+05:30'      # gap filled
     assert result.eta.confidence == 'MEDIUM'                    # never HIGH from the model
