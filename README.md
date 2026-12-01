@@ -7,9 +7,22 @@
 
 ## Evals, guardrails and monitoring
 
-- **Eval:** 52 labelled driver messages (English, Hinglish, vague times, ranges, picks, injection attempts, safety and out-of-scope) in `setuhaul/evals/driver_messages.json`. `python scripts/run_evals.py` scores the rules; on the live site a coordinator can run `POST /v1/ops/eval`, which uses the configured model. A test fails if the rules-only score drops below its recorded baseline or if any wrong value is ever marked HIGH confidence.
-- **Guardrails:** bookings are decided by code; the model only fills gaps after range checks, sees masked text only, and is skipped for instruction-like messages; safety and out-of-scope messages go to a person.
-- **Monitoring:** `GET /v1/ops/status` (coordinator) shows open safety cases, overdue hand-offs, pending approvals and today's model calls, gaps filled and fallbacks, and says `attention` with reasons. With `LANGSMITH_API_KEY` set, every model call (masked text, fields used, errors) and every eval run is traced to LangSmith project `setuhaul` (override with `LANGSMITH_PROJECT`).
+**Evals**
+- 52 labelled driver messages in `setuhaul/evals/driver_messages.json`: English and Hinglish, vague or ambiguous times, ranges, slot picks, time windows, prompt-injection attempts, safety and out-of-scope messages.
+- Results (1 December 2026): rules alone **39/52** fully correct; rules plus Gemini on the live site **44/52**; **0** wrong values marked HIGH confidence in either. The eval caught the model guessing AM/PM for "ETA 12:45"; that is now blocked and tested.
+- Run it: `python scripts/run_evals.py` (local, rules or the configured model), or `POST /v1/ops/eval` with a coordinator key on the live site.
+- A test fails if the rules-only score drops below its recorded baseline or if any wrong value is ever marked HIGH confidence.
+
+**Guardrails**
+- Bookings are decided by code, never by the model. The model only fills fields the rules left empty, after range checks, never at HIGH confidence, and never answers an open AM/PM question.
+- The model sees masked text only (names, phone and vehicle numbers removed); instruction-like messages are never sent; any model error falls back to the rules.
+- Safety reports (accident, injury, unsafe vehicle) and out-of-scope requests (penalties, compensation, hazardous loads) go straight to a person and stop automatic booking. Contradictory facts send picks to warehouse approval.
+- Access is scoped per driver and per facility; requests are rate-limited (Redis); a test scans the code for SQL built from strings.
+
+**Observability and monitoring**
+- **LangSmith** (project `setuhaul`): every model call is traced (masked text, fields returned and used, timing, errors) and every eval run is logged. Dashboard: https://smith.langchain.com/o/1f38ad04-3b02-41fa-8158-54f72b5b1702/a/setuhaul/dashboards/projects/a79fb0fc-f4d1-4c93-b133-1e1d34a30669 (needs access to the SetuHaul LangSmith workspace). Enabled by `LANGSMITH_API_KEY`; a tracing failure never affects a chat.
+- **Ops status:** `GET /v1/ops/status` (coordinator key) shows open safety cases, hand-offs past their response time, pending approvals, and today's model calls, gaps filled and fallbacks; it returns `attention` with reasons.
+- **Health:** `GET /v1/health/deep` checks the database and Redis. Every request is logged as structured JSON with a request id; model fallbacks are logged with their HTTP status.
 
 ## Live demo and library versions
 
