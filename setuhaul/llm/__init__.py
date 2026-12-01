@@ -24,6 +24,7 @@ from typing import Protocol
 
 import httpx
 
+from setuhaul import observability
 from setuhaul.clock import FixedClock
 from setuhaul.conversation.understanding import Fact, Understanding, looks_like_injection, understand
 
@@ -138,13 +139,28 @@ class HostedBackend:
         if looks_like_injection(text):  # never forward instruction-like input
             return local
         now = (clock or FixedClock()).now()
+        masked, started = _mask(text), datetime.now().astimezone()
+        meta = {"provider": self.provider, "model": model}
+        observability.count("llm_calls")
         try:
-            raw = self._call(_prompt(_mask(text), now), key, model)
+            raw = self._call(_prompt(masked, now), key, model)
             remote = Understanding.model_validate_json(raw.strip().removeprefix("```json").removesuffix("```").strip())
-            return merge(local, remote, now)
+            merged = merge(local, remote, now)
+            used = [n for n in FIELDS if getattr(local, n) is None and getattr(merged, n) is not None]
+            observability.trace("read_driver_message", "llm", {"masked_text": masked}, {
+                "returned": [n for n in FIELDS if getattr(remote, n) is not None], "used": used,
+                "rules_found": [n for n in FIELDS if getattr(local, n) is not None]},
+                started, datetime.now().astimezone(), metadata=meta, tags=[self.provider])
+            if used:
+                observability.count("llm_filled_gap")
+            return merged
         except Exception as exc:
             status = getattr(getattr(exc, "response", None), "status_code", None)
             log.warning(json.dumps({"event": "llm_fallback", "provider": self.provider, "error_type": type(exc).__name__, "status": status}))
+            observability.count("llm_fallbacks")
+            observability.trace("read_driver_message", "llm", {"masked_text": masked}, None, started,
+                                datetime.now().astimezone(), error=f"{type(exc).__name__} {status or ''}".strip(),
+                                metadata=meta, tags=[self.provider, "fallback"])
             return local
 
 

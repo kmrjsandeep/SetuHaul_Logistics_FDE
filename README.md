@@ -5,6 +5,12 @@
 - Sandeep Kamarajugadda
 - Shiva Krishna Shrigiri
 
+## Evals, guardrails and monitoring
+
+- **Eval:** 52 labelled driver messages (English, Hinglish, vague times, ranges, picks, injection attempts, safety and out-of-scope) in `setuhaul/evals/driver_messages.json`. `python scripts/run_evals.py` scores the rules; on the live site a coordinator can run `POST /v1/ops/eval`, which uses the configured model. A test fails if the rules-only score drops below its recorded baseline or if any wrong value is ever marked HIGH confidence.
+- **Guardrails:** bookings are decided by code; the model only fills gaps after range checks, sees masked text only, and is skipped for instruction-like messages; safety and out-of-scope messages go to a person.
+- **Monitoring:** `GET /v1/ops/status` (coordinator) shows open safety cases, overdue hand-offs, pending approvals and today's model calls, gaps filled and fallbacks, and says `attention` with reasons. With `LANGSMITH_API_KEY` set, every model call (masked text, fields used, errors) and every eval run is traced to LangSmith project `setuhaul` (override with `LANGSMITH_PROJECT`).
+
 ## Live demo and library versions
 
 - Live: https://setuhaul-logistics.vercel.app (Vercel, Mumbai region; Postgres on Neon, Redis on Upstash, Google Gemini for message reading).

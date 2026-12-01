@@ -199,3 +199,22 @@ def test_safety_cases_lead_the_coordinator_queue(api):
         assert reply.status_code == 200 and reply.json()['kind'] == 'ESCALATED', reply.text
     queue = [e for e in client.get('/v1/escalations', headers=headers('coordinator')).json() if e['status'] == 'OPEN']
     assert queue[0]['reason_code'] == 'SAFETY_EMERGENCY'
+
+
+def test_ops_status_flags_open_safety_cases_for_coordinators_only(api):
+    client, _, _ = api
+    assert client.get('/v1/ops/status', headers=headers('driver-a')).status_code == 403
+    before = client.get('/v1/ops/status', headers=headers('coordinator')).json()
+    client.post('/v1/driver/messages', json={'driver_id': 'DRV001', 'message_id': 'ops-safety-1', 'thread_id': 'THR-OPS',
+                                             'text': 'Accident, driver injured'}, headers=headers('driver-b', 'ops-safety-1'))
+    after = client.get('/v1/ops/status', headers=headers('coordinator')).json()
+    assert after['open_safety_cases'] == before['open_safety_cases'] + 1
+    assert after['status'] == 'attention' and any('safety' in a for a in after['attention'])
+
+
+def test_ops_eval_runs_the_labelled_set(api):
+    client, _, _ = api
+    r = client.post('/v1/ops/eval', headers=headers('coordinator', 'ops-eval-1'))
+    assert r.status_code == 200
+    body = r.json()
+    assert body['cases'] >= 50 and body['false_certainty'] == 0 and body['backend'] == 'rules'

@@ -37,6 +37,7 @@ from pydantic import BaseModel, Field, TypeAdapter
 
 from setuhaul.booking import BookingBusy, BookingResult, OfferResult
 from setuhaul.clock import IST, FixedClock
+from setuhaul import observability
 from setuhaul.config import MAX_CLARIFICATION_ATTEMPTS, PENDING_CONFIRMATION_TTL
 from setuhaul.conversation import tools as T
 from setuhaul.conversation.understanding import TIME, Understanding, _resolve, looks_like_injection
@@ -914,6 +915,7 @@ class DriverAgent:
 
     def _safety(self, s, now, mkey, text) -> AgentReply:
         """Decision 12, row 13: stop all booking, release any hold of ours, hand to a person as urgent."""
+        observability.count("safety_reports")
         if s.hold_id and s.booking_status == "HELD":
             r = T.release_hold(self.db, s.driver_id, s.hold_id, self._key(s, mkey, "release"), self.clock)
             self._log(s, now, "release_hold", {"hold_id": s.hold_id, "why": "safety report"}, r.status)

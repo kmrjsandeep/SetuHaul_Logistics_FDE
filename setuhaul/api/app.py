@@ -17,9 +17,9 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
-from setuhaul import booking, cache
+from setuhaul import booking, cache, observability
 from setuhaul.clock import FixedClock
-from setuhaul.config import RUNTIME_DB
+from setuhaul.config import ESCALATION_RESPONSE_SLA, RUNTIME_DB
 from setuhaul.conversation.agent import DriverAgent, _hash
 from setuhaul.db.connection import connect, database_url
 
@@ -250,6 +250,47 @@ def create_app(db_path: str | Path = RUNTIME_DB, tokens: dict | None = None, clo
     @app.get('/v1/clock')
     def service_clock(p=Depends(auth)):
         return {'now': clock.now().isoformat()}
+
+    @app.get('/v1/ops/status')
+    def ops_status(p=Depends(coordinator)):
+        """What needs attention at this coordinator's facility, plus today's model counters. 'attention' lists the reasons."""
+        now = clock.now()
+        with closing(connect(db_path)) as db:
+            open_cases = db.execute("""SELECT e.reason_code, e.created_at FROM escalations e LEFT JOIN shipments s ON s.shipment_id=e.shipment_id
+                WHERE e.status='OPEN' AND (s.destination_facility_id=? OR (e.shipment_id IS NULL AND EXISTS (SELECT 1 FROM shipments d
+                WHERE d.driver_id=e.driver_id AND d.destination_facility_id=? AND d.current_status NOT IN ('CANCELLED','COMPLETED'))))""",
+                                    (p.facility_id, p.facility_id)).fetchall()
+            pending = db.execute("""SELECT count(*) FROM appointments a JOIN appointment_slots sl ON sl.slot_id=a.slot_id
+                JOIN docks d ON d.dock_id=sl.dock_id WHERE d.facility_id=? AND a.appointment_status='PENDING_CONFIRMATION'""",
+                                 (p.facility_id,)).fetchone()[0]
+        age = lambda t: (now - datetime.fromisoformat(t)).total_seconds() / 60
+        safety = [c for c in open_cases if c[0] == 'SAFETY_EMERGENCY']
+        stale = [c for c in open_cases if age(c[1]) > ESCALATION_RESPONSE_SLA.total_seconds() / 60]
+        c = observability.counts(['llm_calls', 'llm_fallbacks', 'llm_filled_gap', 'safety_reports'])
+        attention = []
+        if safety:
+            attention.append(f'{len(safety)} open safety case(s)')
+        if stale:
+            attention.append(f'{len(stale)} hand-off(s) waiting longer than {int(ESCALATION_RESPONSE_SLA.total_seconds() // 60)} min')
+        if c['llm_calls'] >= 5 and c['llm_fallbacks'] / c['llm_calls'] > 0.2:
+            attention.append('language model failing on more than 20% of calls today')
+        return {'status': 'attention' if attention else 'ok', 'attention': attention, 'as_of': now.isoformat(),
+                'open_handoffs': len(open_cases), 'open_safety_cases': len(safety), 'pending_approvals': pending,
+                'model_today': c, 'langsmith': observability.langsmith_enabled()}
+
+    @app.post('/v1/ops/eval')
+    def ops_eval(p=Depends(coordinator)):
+        """Run the labelled message set through the configured reader (rules, or rules plus the hosted model)."""
+        from setuhaul import evals
+        from setuhaul.llm import get_backend
+        started = datetime.now().astimezone()
+        report = evals.run(get_backend())
+        summary = {k: report[k] for k in ('cases', 'fully_correct', 'accuracy', 'false_certainty', 'per_field')}
+        summary['backend'] = os.environ.get('SETUHAUL_LLM', 'rules')
+        summary['langsmith_run'] = observability.trace('message_reading_eval', 'chain', {'dataset': 'driver_messages.json'},
+                                                       summary, started, datetime.now().astimezone(), tags=['eval'])
+        summary['failures'] = [{'id': f['id'], 'wrong': {k: v for k, v in f['fields'].items() if not v['ok']}} for f in report['failures']]
+        return summary
 
     @app.get('/v1/health')
     def health():
